@@ -59,6 +59,7 @@ public class StammdatenService {
             fehler.add("Die Personalnummer " + m.getPersonalnummer()
                     + " ist bereits für einen anderen Mitarbeiter vergeben.");
         }
+
         if (m.getKostenstelle() <= 0) {
             fehler.add("Bitte eine Kostenstelle/Organisationseinheit eingeben.");
         }
@@ -147,7 +148,8 @@ public class StammdatenService {
         if (istLeer(pd.getVorname())) fehler.add("Bitte einen Vornamen eingeben.");
         if (istLeer(pd.getNachname())) fehler.add("Bitte einen Nachnamen eingeben.");
 
-        if (!ANREDEN.contains(pd.getAnrede())) {
+        // Erst auf null prüfen: List.of(...).contains(null) wirft eine NullPointerException
+        if (pd.getAnrede() == null || !ANREDEN.contains(pd.getAnrede())) {
             fehler.add("Bitte die Anrede wählen (Frau oder Herrn).");
         }
 

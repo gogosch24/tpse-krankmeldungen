@@ -323,6 +323,11 @@ class StammdatenServiceTest {
         assertTrue(enthaelt(fehler, "ungültig"));
         assertTrue(enthaelt(fehler, "Zuständigkeit"));
 
+        // Keine Anrede gewählt (null) → normale Fehlermeldung statt Absturz
+        PD_Mitarbeiter ohneAnrede = fakePd("Nora", "Ohneanrede", true, false);
+        ohneAnrede.setAnrede(null);
+        assertTrue(enthaelt(service.pruefePdMitarbeiter(ohneAnrede), "Anrede"));
+
         // Leere E-Mail hat eine eigene Meldung
         PD_Mitarbeiter ohneEmail = fakePd("Olaf", "Ohnemail", true, false);
         ohneEmail.setEmail(" ");

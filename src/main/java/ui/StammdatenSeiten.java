@@ -1,12 +1,18 @@
 package ui;
 
-import javafx.collections.FXCollections;
-import javafx.collections.transformation.FilteredList;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.control.*;
-import javafx.scene.layout.*;
-import javafx.util.StringConverter;
+import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.RadioButton;
+import javafx.scene.control.TextField;
+import javafx.scene.control.TextFormatter;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
 import model.Mitarbeiter;
 import model.PD_Mitarbeiter;
 import service.StammdatenService;
@@ -14,11 +20,12 @@ import service.ValidierungException;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 1.3 Stammdaten: Mitarbeiter (1.3.1) und Dezernat (1.3.2),
+ * Stammdaten (Skizze 1.3): Mitarbeiter (1.3.1) und Dezernat (1.3.2),
  * jeweils neu anlegen / bearbeiten / Übersicht – alles über den StammdatenService.
  */
 final class StammdatenSeiten {
@@ -29,8 +36,8 @@ final class StammdatenSeiten {
         this.app = app;
     }
 
-    private HBox kopf(String id, String titel, String untertitel, Node rechts) {
-        return UiKit.seitenKopf(app::zurueck, titel, app.nummer(id), untertitel, rechts);
+    private HBox kopf(String titel, String untertitel, Node rechts) {
+        return UiKit.seitenKopf(app::zurueck, titel, untertitel, rechts);
     }
 
     // ==================================================================
@@ -41,73 +48,131 @@ final class StammdatenSeiten {
         int anzahlMa = app.service.mitarbeiterUebersicht().size();
         int anzahlPd = app.service.pdUebersicht().size();
         return UiKit.seite(680,
-                kopf("stamm", "Stammdaten", "Diese Angaben werden in jedes Formular und jede E-Mail übernommen.", null),
+                kopf("Stammdaten", "Diese Angaben werden in jedes Formular und jede E-Mail übernommen.", null),
                 UiKit.menuListe(
-                        UiKit.menuZeile("s", "users", "Mitarbeiter", anzahlMa + " Personen, für die Meldungen erfasst werden.", "1.3.1", () -> app.zeige("stamm-ma"), false),
-                        UiKit.menuZeile("s", "mail", "Dezernat", anzahlPd + " Ansprechpersonen im Personaldezernat. An sie gehen die Meldungen.", "1.3.2", () -> app.zeige("stamm-dez"), false)));
+                        UiKit.menuZeile("s", "users", "Mitarbeiter", UiKit.anzahl(anzahlMa, "Person", "Personen") + ", für die Meldungen erfasst werden.", () -> app.zeige("stamm-ma"), false),
+                        UiKit.menuZeile("s", "mail", "Dezernat", UiKit.anzahl(anzahlPd, "Ansprechperson", "Ansprechpersonen") + " im Personaldezernat. An sie gehen die Meldungen.", () -> app.zeige("stamm-dez"), false)));
     }
 
     Node mitarbeiterMenue() throws SQLException {
         int n = app.service.mitarbeiterUebersicht().size();
         return UiKit.seite(680,
-                kopf("stamm-ma", "Mitarbeiter", "Stammdaten der Beschäftigten.", null),
+                kopf("Mitarbeiter", "Stammdaten der Beschäftigten.", null),
                 UiKit.menuListe(
-                        UiKit.menuZeile("s", "plus", "Neu anlegen", "Eine neue Person aufnehmen.", "1.3.1.1", () -> app.zeige("stamm-ma-neu"), false),
-                        UiKit.menuZeile("s", "edit", "Bearbeiten", "Person auswählen und ihre Daten ändern.", "1.3.1.2", () -> app.zeige("stamm-ma-edit"), false),
-                        UiKit.menuZeile("s", "list", "Übersicht", "Alle " + n + " Einträge als Liste.", "1.3.1.3", () -> app.zeige("stamm-ma-liste"), false)));
+                        UiKit.menuZeile("s", "plus", "Neu anlegen", "Eine neue Person aufnehmen.", () -> app.zeige("stamm-ma-neu"), false),
+                        UiKit.menuZeile("s", "edit", "Bearbeiten", "Person auswählen und ihre Daten ändern.", () -> app.zeige("stamm-ma-edit"), false),
+                        UiKit.menuZeile("s", "list", "Übersicht", n == 0 ? "Noch keine Einträge." : "Alle " + UiKit.anzahl(n, "Eintrag", "Einträge") + " als Liste.", () -> app.zeige("stamm-ma-liste"), false)));
     }
 
     Node dezernatMenue() throws SQLException {
         int n = app.service.pdUebersicht().size();
         return UiKit.seite(680,
-                kopf("stamm-dez", "Dezernat", "Ansprechpersonen im Personaldezernat und ihre Zuständigkeit.", null),
+                kopf("Dezernat", "Ansprechpersonen im Personaldezernat und ihre Zuständigkeit.", null),
                 UiKit.menuListe(
-                        UiKit.menuZeile("s", "plus", "Neu anlegen", "Eine neue Ansprechperson aufnehmen.", "1.3.2.1", () -> app.zeige("stamm-dez-neu"), false),
-                        UiKit.menuZeile("s", "edit", "Bearbeiten", "Person auswählen und ihre Daten ändern.", "1.3.2.2", () -> app.zeige("stamm-dez-edit"), false),
-                        UiKit.menuZeile("s", "list", "Übersicht", "Alle " + n + " Einträge als Liste.", "1.3.2.3", () -> app.zeige("stamm-dez-liste"), false)));
+                        UiKit.menuZeile("s", "plus", "Neu anlegen", "Eine neue Ansprechperson aufnehmen.", () -> app.zeige("stamm-dez-neu"), false),
+                        UiKit.menuZeile("s", "edit", "Bearbeiten", "Person auswählen und ihre Daten ändern.", () -> app.zeige("stamm-dez-edit"), false),
+                        UiKit.menuZeile("s", "list", "Übersicht", n == 0 ? "Noch keine Einträge." : "Alle " + UiKit.anzahl(n, "Eintrag", "Einträge") + " als Liste.", () -> app.zeige("stamm-dez-liste"), false)));
     }
 
     // ==================================================================
-    // 1.3.1.1 / 1.3.1.2 Mitarbeiter anlegen / bearbeiten
+    // Fehlermeldungen des Service an den passenden Feldern anzeigen
+    // ==================================================================
+
+    /**
+     * Der Service liefert Fehlermeldungen als Texte. Hier wird jede Meldung dem Feld zugeordnet,
+     * dessen Stichwort im Text vorkommt (z. B. "Personalnummer"). Meldungen ohne passendes Feld
+     * erscheinen gesammelt in der Box darunter. Das erste fehlerhafte Feld bekommt den Fokus.
+     *
+     * @return Anzahl der angezeigten Fehler
+     */
+    static int zeigeFehler(List<String> fehler, Map<String, Feld> felder, VBox rest) {
+        felder.values().forEach(Feld::ok);
+        rest.getChildren().clear();
+        rest.setManaged(false);
+        Feld erstes = null;
+        for (String meldung : fehler) {
+            Feld ziel = null;
+            for (Map.Entry<String, Feld> e : felder.entrySet()) {
+                if (meldung.contains(e.getKey())) {
+                    ziel = e.getValue();
+                    break;
+                }
+            }
+            if (ziel == null) {
+                rest.setManaged(true);
+                rest.getChildren().add(UiKit.hinweis("err", meldung));
+            } else if (!ziel.hatFehler()) {
+                ziel.fehler(meldung);
+                if (erstes == null) erstes = ziel;
+            }
+        }
+        if (erstes != null) erstes.eingabe().requestFocus();
+        return fehler.size();
+    }
+
+    static String fehlerZahl(int n) {
+        return n == 1 ? "1 Angabe fehlt oder passt nicht" : n + " Angaben fehlen oder passen nicht";
+    }
+
+    /** Eingabefeld, das nur Ziffern annimmt (höchstens neun, damit die Zahl in ein int passt). */
+    private static TextField zahlenfeld(int wert) {
+        TextField t = UiKit.textfeld(wert > 0 ? String.valueOf(wert) : "", "nur Ziffern");
+        t.setTextFormatter(new TextFormatter<String>(c -> c.getControlNewText().matches("\\d{0,9}") ? c : null));
+        return t;
+    }
+
+    private static int zahl(String text) {
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException e) {
+            return 0; // der Service meldet dann "Bitte eine gültige … eingeben"
+        }
+    }
+
+    /** Fußzeile eines Formulars: links Löschen (nur beim Bearbeiten), rechts Fehleranzahl und Speichern. */
+    private static HBox fuss(Button loeschen, Label fehlerNote, Button speichern) {
+        HBox f = new HBox(12);
+        f.setAlignment(Pos.CENTER_LEFT);
+        if (loeschen != null) f.getChildren().add(loeschen);
+        f.getChildren().addAll(UiKit.spacer(), fehlerNote, speichern);
+        return f;
+    }
+
+    /** Zeigt im Formularbereich einen Fehler mit der Möglichkeit, es noch einmal zu versuchen. */
+    private void ladefehler(VBox box, Exception e, Runnable nochmal) {
+        app.fehler(e);
+        Button b = UiKit.knopfMitIcon("refresh", "Erneut versuchen", "btn-sm");
+        b.setOnAction(ev -> nochmal.run());
+        box.getChildren().setAll(UiKit.hinweis("err", "Die Daten konnten nicht geladen werden.", KrankmeldungApp.kurz(e)), b);
+    }
+
+    // ==================================================================
+    // Mitarbeiter anlegen / bearbeiten (Skizze 1.3.1.1 und 1.3.1.2)
     // ==================================================================
 
     Node mitarbeiterFormular(Integer id, boolean bearbeiten) throws SQLException {
-        String seitenId = bearbeiten ? "stamm-ma-edit" : "stamm-ma-neu";
         VBox box = new VBox(16);
-        VBox inhalt = new VBox(18, kopf(seitenId, bearbeiten ? "Mitarbeiter bearbeiten" : "Mitarbeiter neu anlegen",
+        VBox inhalt = new VBox(18, kopf(bearbeiten ? "Mitarbeiter bearbeiten" : "Mitarbeiter neu anlegen",
                 bearbeiten ? "Person auswählen, Daten ändern, speichern." : "Diese Angaben stehen später in jedem Formular.", null));
 
         if (bearbeiten) {
-            ComboBox<Mitarbeiter> auswahl = new ComboBox<>(FXCollections.observableArrayList(app.service.mitarbeiterUebersicht()));
-            auswahl.setPromptText("Mitarbeiter auswählen");
-            auswahl.setMaxWidth(Double.MAX_VALUE);
-            auswahl.setConverter(new StringConverter<Mitarbeiter>() {
-                @Override
-                public String toString(Mitarbeiter m) {
-                    return m == null ? "" : StammdatenService.anzeigename(m);
-                }
+            List<Mitarbeiter> alle = app.service.mitarbeiterUebersicht();
+            Auswahl.Darstellung<Mitarbeiter> d = new Auswahl.Darstellung<>();
+            d.titel = m -> m.getNachname() + ", " + m.getVorname();
+            d.unter = m -> "Pers.-Nr. " + m.getPersonalnummer() + ", " + statusText(m);
+            d.kuerzel = m -> UiKit.initialen(m.getVorname(), m.getNachname());
+            Auswahl<Mitarbeiter> auswahl = new Auswahl<>("Mitarbeiter auswählen", alle, d);
+            auswahl.beiAuswahl(m -> ladeMitarbeiter(box, m.getId()));
+            inhalt.getChildren().add(new Feld("Mitarbeiter", auswahl, null));
 
-                @Override
-                public Mitarbeiter fromString(String s) {
-                    return null;
-                }
-            });
-            auswahl.setOnAction(e -> {
-                Mitarbeiter gewaehlt = auswahl.getValue();
-                if (gewaehlt == null) return;
-                try {
-                    zeichneMitarbeiter(box, app.service.mitarbeiterLaden(gewaehlt.getId()), true);
-                } catch (SQLException ex) {
-                    app.fehler(ex);
-                }
-            });
-            inhalt.getChildren().add(UiKit.feld("Mitarbeiter", auswahl, null));
-            box.getChildren().add(platzhalter());
+            box.getChildren().add(UiKit.platzhalter(alle.isEmpty()
+                    ? "Es sind noch keine Mitarbeiter angelegt." : "Nach der Auswahl erscheinen hier die Daten."));
+            Mitarbeiter vorgewaehlt = null;
             if (id != null) {
-                for (Mitarbeiter m : auswahl.getItems()) {
-                    if (m.getId() == id) auswahl.setValue(m); // löst setOnAction aus und lädt die Daten
-                }
+                for (Mitarbeiter m : alle) if (m.getId() == id) vorgewaehlt = m;
             }
+            if (vorgewaehlt != null) auswahl.waehle(vorgewaehlt);
+            else if (!alle.isEmpty()) auswahl.oeffne(true);
         } else {
             Mitarbeiter neu = new Mitarbeiter();
             neu.setBeschaeftigter(true);
@@ -119,47 +184,65 @@ final class StammdatenSeiten {
         return UiKit.rahmen(inhalt, 780);
     }
 
-    private Node platzhalter() {
-        Label l = UiKit.muted("Nach der Auswahl erscheinen hier die Daten.");
-        StackPane p = new StackPane(l);
-        p.getStyleClass().add("offen");
-        return p;
+    private void ladeMitarbeiter(VBox box, int id) {
+        try {
+            Mitarbeiter m = app.service.mitarbeiterLaden(id);
+            if (m == null) {
+                box.getChildren().setAll(UiKit.hinweis("warn", "Dieser Mitarbeiter ist nicht mehr gespeichert."));
+                return;
+            }
+            zeichneMitarbeiter(box, m, true);
+            Anim.einblenden(box, 0, 8, Anim.D200, javafx.util.Duration.ZERO);
+        } catch (Exception e) {
+            ladefehler(box, e, () -> ladeMitarbeiter(box, id));
+        }
     }
 
     private void zeichneMitarbeiter(VBox box, Mitarbeiter m, boolean bearbeiten) {
-        box.getChildren().clear();
-
         TextField vn = UiKit.textfeld(m.getVorname(), "");
         TextField nn = UiKit.textfeld(m.getNachname(), "");
-        TextField pnr = UiKit.textfeld(m.getPersonalnummer() > 0 ? String.valueOf(m.getPersonalnummer()) : "", "nur Ziffern");
-        TextField kst = UiKit.textfeld(m.getKostenstelle() > 0 ? String.valueOf(m.getKostenstelle()) : "", "nur Ziffern");
+        TextField pnr = zahlenfeld(m.getPersonalnummer());
+        TextField kst = zahlenfeld(m.getKostenstelle());
 
-        // Status: genau einer – deshalb RadioButtons in einer Gruppe
+        // Status: genau einer – deshalb drei Auswahlknöpfe in einer Gruppe
         ToggleGroup statusGruppe = new ToggleGroup();
-        RadioButton azubi = radio("Azubi", statusGruppe, Boolean.TRUE.equals(m.getAzubi()));
-        RadioButton besch = radio("Beschäftigte", statusGruppe, Boolean.TRUE.equals(m.getBeschaeftigter()));
-        RadioButton beamt = radio("Beamte", statusGruppe, Boolean.TRUE.equals(m.getBeamter()));
+        RadioButton azubi = statusKnopf("Azubi", statusGruppe, Boolean.TRUE.equals(m.getAzubi()));
+        RadioButton besch = statusKnopf("Beschäftigte", statusGruppe, Boolean.TRUE.equals(m.getBeschaeftigter()));
+        RadioButton beamt = statusKnopf("Beamte", statusGruppe, Boolean.TRUE.equals(m.getBeamter()));
         HBox status = new HBox(10, azubi, besch, beamt);
 
         // Weitere Arbeitgeber: je Zeile Name + E-Mail (für das CC)
         VBox agZeilen = new VBox(8);
         List<TextField[]> ag = new ArrayList<>();
-        List<String> namen = m.getWeitereArbeitgeber() != null ? m.getWeitereArbeitgeber() : List.of();
-        List<String> mails = m.getWeitereArbeitgeberEmails() != null ? m.getWeitereArbeitgeberEmails() : List.of();
+        List<String> namen = UiKit.liste(m.getWeitereArbeitgeber());
+        List<String> mails = UiKit.liste(m.getWeitereArbeitgeberEmails());
         for (int i = 0; i < Math.max(namen.size(), mails.size()); i++) {
             agZeile(agZeilen, ag, i < namen.size() ? namen.get(i) : "", i < mails.size() ? mails.get(i) : "");
         }
-        Button agPlus = UiKit.knopfMitIcon("plus", "Weiteren Arbeitgeber hinzufügen", "btn-sm");
-        agPlus.setOnAction(e -> agZeile(agZeilen, ag, "", ""));
+        Button agPlus = UiKit.knopfMitIcon("plus", "Arbeitgeber hinzufügen", "btn-sm");
+        agPlus.setOnAction(e -> agZeile(agZeilen, ag, "", "")[0].requestFocus());
+        VBox agBox = new VBox(8, agZeilen, agPlus);
 
-        VBox fehlerBox = new VBox(6);
-        VBox karte = UiKit.karte(
-                UiKit.zweiSpalten(UiKit.feld("Vorname", vn, null), UiKit.feld("Nachname", nn, null),
-                        UiKit.feld("Personalnummer", pnr, null), UiKit.feld("Kostenstelle", kst, null)),
-                UiKit.feld("Status", status, null),
-                UiKit.feld("Weitere Arbeitgeber", new VBox(8, agZeilen, agPlus),
-                        "Bekommen jede Meldung in Kopie (CC). Zu jedem Arbeitgeber gehört eine E-Mail-Adresse."));
+        Feld fVn = new Feld("Vorname", vn, null);
+        Feld fNn = new Feld("Nachname", nn, null);
+        Feld fPnr = new Feld("Personalnummer", pnr, null);
+        Feld fKst = new Feld("Kostenstelle", kst, null);
+        Feld fStatus = new Feld("Status", status, null);
+        Feld fAg = new Feld("Weitere Arbeitgeber", agBox, "Bekommen jede Meldung in Kopie (CC). Zu jedem Arbeitgeber gehört eine E-Mail-Adresse.");
+        statusGruppe.selectedToggleProperty().addListener((o, a, n) -> fStatus.ok());
 
+        // Stichwort im Fehlertext des Service → Feld ("Arbeitgeber" vor den allgemeineren Wörtern)
+        Map<String, Feld> felder = new LinkedHashMap<>();
+        felder.put("Arbeitgeber", fAg);
+        felder.put("Vornamen", fVn);
+        felder.put("Nachnamen", fNn);
+        felder.put("Personalnummer", fPnr);
+        felder.put("Kostenstelle", fKst);
+        felder.put("Status", fStatus);
+
+        VBox rest = new VBox(6);
+        rest.setManaged(false);
+        Label fehlerNote = UiKit.einzeilig("", "fnote-err");
         Button speichern = UiKit.knopfMitIcon("check", "Speichern", "btn-primary");
         speichern.setOnAction(e -> {
             m.setVorname(vn.getText().trim());
@@ -186,51 +269,53 @@ final class StammdatenSeiten {
                     app.toast("Änderungen gespeichert");
                 } else {
                     app.service.mitarbeiterAnlegen(m);
-                    app.toast(m.getVorname() + " " + m.getNachname() + " angelegt (ID " + m.getId() + ")");
+                    app.toast(m.getVorname() + " " + m.getNachname() + " angelegt");
                 }
                 app.zeige("stamm-ma");
             } catch (ValidierungException ex) {
-                fehlerBox.getChildren().setAll(UiKit.fehlerListe(ex.getFehler()));
-            } catch (SQLException ex) {
+                fehlerNote.setText(fehlerZahl(zeigeFehler(ex.getFehler(), felder, rest)));
+            } catch (Exception ex) {
                 app.fehler(ex);
             }
         });
 
-        HBox fuss = new HBox(10);
-        fuss.getStyleClass().add("fuss");
+        Button loeschen = null;
         if (bearbeiten) {
-            Button loeschen = UiKit.knopfMitIcon("trash", "Löschen", "btn-ghost", "btn-danger");
+            loeschen = UiKit.knopfMitIcon("trash", "Löschen", "btn-ghost", "btn-danger");
             loeschen.setOnAction(e -> mitarbeiterLoeschen(m));
-            fuss.getChildren().add(loeschen);
         }
-        fuss.getChildren().addAll(UiKit.spacer(), speichern);
 
-        box.getChildren().addAll(karte, fehlerBox, fuss);
+        VBox karte = UiKit.karte(UiKit.zweiSpalten(fVn, fNn, fPnr, fKst), fStatus, fAg);
+        box.getChildren().setAll(karte, rest, fuss(loeschen, fehlerNote, speichern));
+        if (!bearbeiten) vn.requestFocus();
     }
 
     private void mitarbeiterLoeschen(Mitarbeiter m) {
         try {
             String warnung = app.service.loeschWarnungMitarbeiter(m.getId());
             String text = "Die Stammdaten werden endgültig entfernt, zum Beispiel weil die Person ausgeschieden ist."
-                    + (warnung != null ? "\n\nAchtung: " + warnung : "");
-            if (app.bestaetigen(m.getVorname() + " " + m.getNachname() + " löschen?", text, "Löschen")) {
-                app.service.mitarbeiterLoeschen(m.getId());
-                app.toast("Gelöscht", "warn");
-                app.zeige("stamm-ma");
-            }
-        } catch (SQLException ex) {
+                    + (warnung != null ? "\n\n" + warnung : "");
+            app.bestaetigen(m.getVorname() + " " + m.getNachname() + " löschen?", text, "Löschen", () -> {
+                try {
+                    app.service.mitarbeiterLoeschen(m.getId());
+                    app.toast(m.getVorname() + " " + m.getNachname() + " gelöscht", "warn");
+                    app.zeige("stamm-ma");
+                } catch (Exception ex) {
+                    app.fehler(ex);
+                }
+            });
+        } catch (Exception ex) {
             app.fehler(ex);
         }
     }
 
-    private void agZeile(VBox zeilen, List<TextField[]> ag, String name, String mail) {
+    private TextField[] agZeile(VBox zeilen, List<TextField[]> ag, String name, String mail) {
         TextField n = UiKit.textfeld(name, "Name, z. B. Stadtwerke");
-        TextField ma = UiKit.textfeld(mail, "E-Mail für das CC");
+        n.setAccessibleText("Name des weiteren Arbeitgebers");
+        TextField ma = UiKit.textfeld(mail, "E-Mail für die Kopie");
+        ma.setAccessibleText("E-Mail des weiteren Arbeitgebers");
         TextField[] paar = {n, ma};
-        Button weg = new Button();
-        weg.setGraphic(UiKit.icon("x"));
-        weg.getStyleClass().addAll("btn", "btn-ghost", "btn-sm");
-        weg.setTooltip(new Tooltip("Entfernen"));
+        Button weg = UiKit.iconKnopf("x", "Arbeitgeber entfernen", "btn-ghost");
         HBox zeile = new HBox(8, n, ma, weg);
         HBox.setHgrow(n, Priority.ALWAYS);
         HBox.setHgrow(ma, Priority.ALWAYS);
@@ -241,125 +326,114 @@ final class StammdatenSeiten {
         });
         ag.add(paar);
         zeilen.getChildren().add(zeile);
+        return paar;
     }
 
-    private static RadioButton radio(String text, ToggleGroup gruppe, boolean an) {
+    private static RadioButton statusKnopf(String text, ToggleGroup gruppe, boolean an) {
         RadioButton r = new RadioButton(text);
         r.setToggleGroup(gruppe);
         r.setSelected(an);
-        r.getStyleClass().add("opt-zeile");
+        r.getStyleClass().add("opt");
         return r;
     }
 
-    /** Text → Zahl; leer oder keine Zahl → 0 (der Service meldet dann "Bitte eine gültige … eingeben"). */
-    private static int zahl(String text) {
-        try {
-            return Integer.parseInt(text.trim());
-        } catch (NumberFormatException e) {
-            return 0;
-        }
-    }
-
     // ==================================================================
-    // 1.3.1.3 Mitarbeiter-Übersicht
+    // Mitarbeiter-Übersicht (Skizze 1.3.1.3)
     // ==================================================================
 
     Node mitarbeiterListe() throws SQLException {
         List<Mitarbeiter> alle = app.service.mitarbeiterUebersicht();
-        FilteredList<Mitarbeiter> gefiltert = new FilteredList<>(FXCollections.observableArrayList(alle));
+        Tabelle<Mitarbeiter> tabelle = new Tabelle<>(new double[]{30, 16, 15, 16, 23},
+                new String[]{"Name", "Personalnummer", "Kostenstelle", "Status", "Weitere Arbeitgeber"},
+                alle.isEmpty() ? "Es sind noch keine Mitarbeiter angelegt." : "Niemand gefunden. Bitte den Suchbegriff ändern.");
 
-        TableView<Mitarbeiter> tabelle = new TableView<>(gefiltert);
-        tabelle.getColumns().add(UiKit.spalte("Name", (Mitarbeiter m) -> m.getNachname() + ", " + m.getVorname()));
-        tabelle.getColumns().add(UiKit.spalte("Personalnummer", (Mitarbeiter m) -> String.valueOf(m.getPersonalnummer())));
-        tabelle.getColumns().add(UiKit.spalte("Kostenstelle", (Mitarbeiter m) -> String.valueOf(m.getKostenstelle())));
-        tabelle.getColumns().add(UiKit.spalte("Status", StammdatenSeiten::statusText));
-        tabelle.getColumns().add(UiKit.spalte("Weitere Arbeitgeber", (Mitarbeiter m) -> agText(m)));
-        tabelle.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        tabelle.setPlaceholder(UiKit.muted("Niemand gefunden."));
-        tabelle.setPrefHeight(520);
-        tabelle.setRowFactory(tv -> {
-            TableRow<Mitarbeiter> zeile = new TableRow<>();
-            zeile.setOnMouseClicked(e -> {
-                if (!zeile.isEmpty()) app.zeige("stamm-ma-edit", zeile.getItem().getId());
-            });
-            return zeile;
-        });
+        Label anzahl = UiKit.badge("", null);
+        TextField suche = UiKit.textfeld("", "Name oder Personalnummer");
+        suche.setAccessibleText("Suchen");
+        Runnable fuellen = () -> {
+            String q = suche.getText().toLowerCase().trim();
+            List<Mitarbeiter> treffer = new ArrayList<>();
+            for (Mitarbeiter m : alle) {
+                if (q.isEmpty() || (m.getVorname() + " " + m.getNachname() + " " + m.getPersonalnummer()).toLowerCase().contains(q)) treffer.add(m);
+            }
+            anzahl.setText(treffer.size() + " von " + alle.size());
+            tabelle.setze(treffer, m -> new Node[]{
+                    person(m.getVorname(), m.getNachname(), m.getNachname() + ", " + m.getVorname()),
+                    UiKit.einzeilig(String.valueOf(m.getPersonalnummer()), "tab-zahl"),
+                    UiKit.einzeilig(String.valueOf(m.getKostenstelle()), "tab-zahl"),
+                    statusMarke(m),
+                    arbeitgeber(m)
+            }, m -> app.zeige("stamm-ma-edit", m.getId()));
+        };
+        suche.textProperty().addListener((o, a, n) -> fuellen.run());
+        fuellen.run();
 
-        Label anzahl = UiKit.badge(alle.size() + " von " + alle.size(), null);
-        TextField suche = UiKit.textfeld("", "Name oder Personalnummer suchen");
-        suche.setMaxWidth(300);
-        suche.textProperty().addListener((obs, alt, neu) -> {
-            String q = neu.toLowerCase().trim();
-            gefiltert.setPredicate(m -> q.isEmpty()
-                    || (m.getVorname() + " " + m.getNachname() + " " + m.getPersonalnummer()).toLowerCase().contains(q));
-            anzahl.setText(gefiltert.size() + " von " + alle.size());
-        });
+        Region suchBox = UiKit.suchfeld(suche);
+        suchBox.setPrefWidth(300);
+        HBox leiste = new HBox(suchBox);
 
-        return UiKit.seite(1000,
-                kopf("stamm-ma-liste", "Mitarbeiter – Übersicht", "Zum Bearbeiten eine Zeile anklicken.", anzahl),
-                suche, tabelle);
+        return UiKit.seite(1040,
+                kopf("Mitarbeiter – Übersicht", "Zum Bearbeiten eine Zeile anklicken.", anzahl),
+                leiste, tabelle);
+    }
+
+    /** Tabellenzelle: Kürzel im Kreis und Name. */
+    private static Node person(String vorname, String nachname, String anzeige) {
+        HBox h = new HBox(11, UiKit.avatar(vorname, nachname, false), UiKit.einzeilig(anzeige, "tab-name"));
+        h.setAlignment(Pos.CENTER_LEFT);
+        return h;
+    }
+
+    private static Node statusMarke(Mitarbeiter m) {
+        String farbe = Boolean.TRUE.equals(m.getBeamter()) ? "blue" : Boolean.TRUE.equals(m.getAzubi()) ? "amber" : null;
+        HBox h = new HBox(UiKit.badge(statusText(m), farbe));
+        h.setAlignment(Pos.CENTER_LEFT);
+        return h;
+    }
+
+    private static Node arbeitgeber(Mitarbeiter m) {
+        List<String> n = UiKit.liste(m.getWeitereArbeitgeber());
+        if (n.isEmpty()) return UiKit.einzeilig("–", "muted");
+        Label l = UiKit.einzeilig(String.join(", ", n), "tab-zahl");
+        List<String> e = UiKit.liste(m.getWeitereArbeitgeberEmails());
+        if (!e.isEmpty()) l.setTooltip(new javafx.scene.control.Tooltip(String.join("\n", e)));
+        return l;
     }
 
     static String statusText(Mitarbeiter m) {
         if (Boolean.TRUE.equals(m.getBeamter())) return "Beamt:in";
         if (Boolean.TRUE.equals(m.getAzubi())) return "Azubi";
         if (Boolean.TRUE.equals(m.getBeschaeftigter())) return "Beschäftigte:r";
-        return "–";
-    }
-
-    private static String agText(Mitarbeiter m) {
-        List<String> n = m.getWeitereArbeitgeber();
-        List<String> e = m.getWeitereArbeitgeberEmails();
-        if (n == null || n.isEmpty()) return "–";
-        List<String> teile = new ArrayList<>();
-        for (int i = 0; i < n.size(); i++) {
-            teile.add(n.get(i) + (e != null && i < e.size() ? " <" + e.get(i) + ">" : ""));
-        }
-        return String.join(", ", teile);
+        return "ohne Status";
     }
 
     // ==================================================================
-    // 1.3.2.1 / 1.3.2.2 Dezernat anlegen / bearbeiten
+    // Dezernat anlegen / bearbeiten (Skizze 1.3.2.1 und 1.3.2.2)
     // ==================================================================
 
     Node dezernatFormular(Integer id, boolean bearbeiten) throws SQLException {
-        String seitenId = bearbeiten ? "stamm-dez-edit" : "stamm-dez-neu";
         VBox box = new VBox(16);
-        VBox inhalt = new VBox(18, kopf(seitenId, bearbeiten ? "Dezernat bearbeiten" : "Dezernat neu anlegen",
+        VBox inhalt = new VBox(18, kopf(bearbeiten ? "Dezernat bearbeiten" : "Dezernat neu anlegen",
                 bearbeiten ? "Person auswählen, Daten ändern, speichern." : "Wer im Personaldezernat bekommt welche Meldungen?", null));
 
         if (bearbeiten) {
-            List<PD_Mitarbeiter> liste = app.service.pdUebersicht();
-            ComboBox<PD_Mitarbeiter> auswahl = new ComboBox<>(FXCollections.observableArrayList(liste));
-            auswahl.setPromptText("Person auswählen");
-            auswahl.setMaxWidth(Double.MAX_VALUE);
-            auswahl.setConverter(new StringConverter<PD_Mitarbeiter>() {
-                @Override
-                public String toString(PD_Mitarbeiter p) {
-                    return p == null ? "" : p.getNachname() + ", " + p.getVorname() + " · " + (p.getEmail() == null ? "" : p.getEmail());
-                }
+            List<PD_Mitarbeiter> alle = app.service.pdUebersicht();
+            Auswahl.Darstellung<PD_Mitarbeiter> d = new Auswahl.Darstellung<>();
+            d.titel = p -> p.getNachname() + ", " + p.getVorname();
+            d.unter = p -> p.getEmail() == null ? "" : p.getEmail();
+            d.kuerzel = p -> UiKit.initialen(p.getVorname(), p.getNachname());
+            Auswahl<PD_Mitarbeiter> auswahl = new Auswahl<>("Person auswählen", alle, d);
+            auswahl.beiAuswahl(p -> ladeDezernat(box, p.getId()));
+            inhalt.getChildren().add(new Feld("Person im Dezernat", auswahl, null));
 
-                @Override
-                public PD_Mitarbeiter fromString(String s) {
-                    return null;
-                }
-            });
-            auswahl.setOnAction(e -> {
-                PD_Mitarbeiter gewaehlt = auswahl.getValue();
-                if (gewaehlt == null) return;
-                try {
-                    zeichneDezernat(box, app.service.pdLaden(gewaehlt.getId()), true);
-                } catch (SQLException ex) {
-                    app.fehler(ex);
-                }
-            });
-            inhalt.getChildren().add(UiKit.feld("Person im Dezernat", auswahl, null));
-            box.getChildren().add(platzhalter());
+            box.getChildren().add(UiKit.platzhalter(alle.isEmpty()
+                    ? "Es ist noch niemand im Dezernat angelegt." : "Nach der Auswahl erscheinen hier die Daten."));
+            PD_Mitarbeiter vorgewaehlt = null;
             if (id != null) {
-                for (PD_Mitarbeiter p : auswahl.getItems()) {
-                    if (p.getId() == id) auswahl.setValue(p);
-                }
+                for (PD_Mitarbeiter p : alle) if (p.getId() == id) vorgewaehlt = p;
             }
+            if (vorgewaehlt != null) auswahl.waehle(vorgewaehlt);
+            else if (!alle.isEmpty()) auswahl.oeffne(true);
         } else {
             zeichneDezernat(box, new PD_Mitarbeiter(), false);
         }
@@ -367,124 +441,163 @@ final class StammdatenSeiten {
         return UiKit.rahmen(inhalt, 780);
     }
 
-    private void zeichneDezernat(VBox box, PD_Mitarbeiter pd, boolean bearbeiten) {
-        box.getChildren().clear();
+    private void ladeDezernat(VBox box, int id) {
+        try {
+            PD_Mitarbeiter pd = app.service.pdLaden(id);
+            if (pd == null) {
+                box.getChildren().setAll(UiKit.hinweis("warn", "Diese Person ist nicht mehr gespeichert."));
+                return;
+            }
+            zeichneDezernat(box, pd, true);
+            Anim.einblenden(box, 0, 8, Anim.D200, javafx.util.Duration.ZERO);
+        } catch (Exception e) {
+            ladefehler(box, e, () -> ladeDezernat(box, id));
+        }
+    }
 
-        ChoiceBox<String> anrede = new ChoiceBox<>(FXCollections.observableArrayList(StammdatenService.ANREDEN));
-        anrede.setValue(pd.getAnrede());
+    private void zeichneDezernat(VBox box, PD_Mitarbeiter pd, boolean bearbeiten) {
+        Umschalter anrede = new Umschalter(pd.getAnrede(), StammdatenService.ANREDEN.toArray(new String[0]));
         TextField vn = UiKit.textfeld(pd.getVorname(), "");
         TextField nn = UiKit.textfeld(pd.getNachname(), "");
         TextField mail = UiKit.textfeld(pd.getEmail(), "vorname.nachname@…");
-        CheckBox ang = new CheckBox("Zuständigkeit Angestellte");
+        CheckBox ang = new CheckBox("Angestellte und Azubis");
         ang.setSelected(Boolean.TRUE.equals(pd.getZustaendigkeitAngestellter()));
-        ang.getStyleClass().add("opt-zeile");
-        CheckBox bea = new CheckBox("Zuständigkeit Beamte");
+        ang.getStyleClass().add("opt");
+        CheckBox bea = new CheckBox("Beamte");
         bea.setSelected(Boolean.TRUE.equals(pd.getZustaendigkeitBeamte()));
-        bea.getStyleClass().add("opt-zeile");
+        bea.getStyleClass().add("opt");
+        HBox zust = new HBox(10, ang, bea);
 
-        VBox fehlerBox = new VBox(6);
-        VBox karte = UiKit.karte(
-                UiKit.zweiSpalten(UiKit.feld("Anrede", anrede, "Steht im Formular im Feld „Frau/Herrn“."), new Region(),
-                        UiKit.feld("Vorname", vn, null), UiKit.feld("Nachname", nn, null)),
-                UiKit.feld("E-Mail", mail, null),
-                UiKit.feld("Zuständigkeit", new HBox(10, ang, bea),
-                        "Wer angehakt ist, bekommt die Meldungen dieser Gruppe. „Angestellte“ schließt Azubis ein."));
+        Feld fAnrede = new Feld("Anrede", anrede, "Steht im Formular im Feld „Frau/Herrn“.");
+        Feld fVn = new Feld("Vorname", vn, null);
+        Feld fNn = new Feld("Nachname", nn, null);
+        Feld fMail = new Feld("E-Mail", mail, "An diese Adresse geht die Meldung.");
+        Feld fZust = new Feld("Zuständig für", zust, "Wer angehakt ist, bekommt die Meldungen dieser Gruppe.");
+        anrede.beiAenderung(fAnrede::ok);
+        ang.selectedProperty().addListener((o, a, n) -> fZust.ok());
+        bea.selectedProperty().addListener((o, a, n) -> fZust.ok());
 
+        Map<String, Feld> felder = new LinkedHashMap<>();
+        felder.put("Vornamen", fVn);
+        felder.put("Nachnamen", fNn);
+        felder.put("Anrede", fAnrede);
+        felder.put("E-Mail", fMail);
+        felder.put("Zuständigkeit", fZust);
+
+        VBox rest = new VBox(6);
+        rest.setManaged(false);
+        Label fehlerNote = UiKit.einzeilig("", "fnote-err");
         Button speichern = UiKit.knopfMitIcon("check", "Speichern", "btn-primary");
         speichern.setOnAction(e -> {
-            pd.setAnrede(anrede.getValue());
+            pd.setAnrede(anrede.wert());
             pd.setVorname(vn.getText().trim());
             pd.setNachname(nn.getText().trim());
             pd.setEmail(mail.getText().trim());
             pd.setZustaendigkeitAngestellter(ang.isSelected());
             pd.setZustaendigkeitBeamte(bea.isSelected());
-            try {
-                if (bearbeiten) {
-                    // Warnung, falls danach niemand mehr für eine Gruppe zuständig wäre
-                    String warnung = app.service.aenderungsWarnungPd(pd);
-                    if (warnung != null && !app.bestaetigen("Trotzdem speichern?", warnung, "Speichern")) return;
-                    app.service.pdAendern(pd);
-                    app.toast("Änderungen gespeichert");
-                } else {
-                    app.service.pdAnlegen(pd);
-                    app.toast(pd.getVorname() + " " + pd.getNachname() + " angelegt (ID " + pd.getId() + ")");
+
+            // Erst die Eingaben prüfen, dann (nur beim Bearbeiten) vor einer Lücke bei den Empfängern warnen
+            List<String> fehler = app.service.pruefePdMitarbeiter(pd);
+            if (!fehler.isEmpty()) {
+                fehlerNote.setText(fehlerZahl(zeigeFehler(fehler, felder, rest)));
+                return;
+            }
+            Runnable sichern = () -> {
+                try {
+                    if (bearbeiten) {
+                        app.service.pdAendern(pd);
+                        app.toast("Änderungen gespeichert");
+                    } else {
+                        app.service.pdAnlegen(pd);
+                        app.toast(pd.getVorname() + " " + pd.getNachname() + " angelegt");
+                    }
+                    app.zeige("stamm-dez");
+                } catch (ValidierungException ex) {
+                    fehlerNote.setText(fehlerZahl(zeigeFehler(ex.getFehler(), felder, rest)));
+                } catch (Exception ex) {
+                    app.fehler(ex);
                 }
-                app.zeige("stamm-dez");
-            } catch (ValidierungException ex) {
-                fehlerBox.getChildren().setAll(UiKit.fehlerListe(ex.getFehler()));
-            } catch (SQLException ex) {
+            };
+            try {
+                String warnung = bearbeiten ? app.service.aenderungsWarnungPd(pd) : null;
+                if (warnung != null) app.bestaetigen("Trotzdem speichern?", warnung, "Speichern", sichern);
+                else sichern.run();
+            } catch (Exception ex) {
                 app.fehler(ex);
             }
         });
 
-        HBox fuss = new HBox(10);
-        fuss.getStyleClass().add("fuss");
+        Button loeschen = null;
         if (bearbeiten) {
-            Button loeschen = UiKit.knopfMitIcon("trash", "Löschen", "btn-ghost", "btn-danger");
+            loeschen = UiKit.knopfMitIcon("trash", "Löschen", "btn-ghost", "btn-danger");
             loeschen.setOnAction(e -> {
                 try {
                     String warnung = app.service.loeschWarnungPd(pd.getId());
-                    String text = "Die Person bekommt danach keine Meldungen mehr." + (warnung != null ? "\n\nAchtung: " + warnung : "");
-                    if (app.bestaetigen(pd.getVorname() + " " + pd.getNachname() + " löschen?", text, "Löschen")) {
-                        app.service.pdLoeschen(pd.getId());
-                        app.toast("Gelöscht", "warn");
-                        app.zeige("stamm-dez");
-                    }
-                } catch (SQLException ex) {
+                    String text = "Die Person bekommt danach keine Meldungen mehr." + (warnung != null ? "\n\n" + warnung : "");
+                    app.bestaetigen(pd.getVorname() + " " + pd.getNachname() + " löschen?", text, "Löschen", () -> {
+                        try {
+                            app.service.pdLoeschen(pd.getId());
+                            app.toast(pd.getVorname() + " " + pd.getNachname() + " gelöscht", "warn");
+                            app.zeige("stamm-dez");
+                        } catch (Exception ex) {
+                            app.fehler(ex);
+                        }
+                    });
+                } catch (Exception ex) {
                     app.fehler(ex);
                 }
             });
-            fuss.getChildren().add(loeschen);
         }
-        fuss.getChildren().addAll(UiKit.spacer(), speichern);
 
-        box.getChildren().addAll(karte, fehlerBox, fuss);
+        VBox karte = UiKit.karte(fAnrede, UiKit.zweiSpalten(fVn, fNn), fMail, fZust);
+        box.getChildren().setAll(karte, rest, fuss(loeschen, fehlerNote, speichern));
+        if (!bearbeiten) vn.requestFocus();
     }
 
     // ==================================================================
-    // 1.3.2.3 Dezernat-Übersicht
+    // Dezernat-Übersicht (Skizze 1.3.2.3)
     // ==================================================================
 
     Node dezernatListe() throws SQLException {
-        List<PD_Mitarbeiter> alle = new ArrayList<>(app.service.pdUebersicht());
-        alle.sort(Comparator.comparing(PD_Mitarbeiter::getNachname, String.CASE_INSENSITIVE_ORDER));
-        FilteredList<PD_Mitarbeiter> gefiltert = new FilteredList<>(FXCollections.observableArrayList(alle));
+        List<PD_Mitarbeiter> alle = app.service.pdUebersicht();
+        Tabelle<PD_Mitarbeiter> tabelle = new Tabelle<>(new double[]{34, 38, 28},
+                new String[]{"Name", "E-Mail", "Zuständig für"},
+                alle.isEmpty() ? "Es ist noch niemand im Dezernat angelegt." : "Niemand gefunden. Bitte den Suchbegriff ändern.");
 
-        TableView<PD_Mitarbeiter> tabelle = new TableView<>(gefiltert);
-        tabelle.getColumns().add(UiKit.spalte("Name", (PD_Mitarbeiter p) -> p.getNachname() + ", " + p.getVorname()));
-        tabelle.getColumns().add(UiKit.spalte("Anrede", (PD_Mitarbeiter p) -> p.getAnrede() == null ? "–" : p.getAnrede()));
-        tabelle.getColumns().add(UiKit.spalte("E-Mail", (PD_Mitarbeiter p) -> p.getEmail() == null ? "–" : p.getEmail()));
-        tabelle.getColumns().add(UiKit.spalte("Zuständig für", StammdatenSeiten::zustaendigText));
-        tabelle.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        tabelle.setPlaceholder(UiKit.muted("Niemand gefunden."));
-        tabelle.setPrefHeight(420);
-        tabelle.setRowFactory(tv -> {
-            TableRow<PD_Mitarbeiter> zeile = new TableRow<>();
-            zeile.setOnMouseClicked(e -> {
-                if (!zeile.isEmpty()) app.zeige("stamm-dez-edit", zeile.getItem().getId());
-            });
-            return zeile;
-        });
+        Label anzahl = UiKit.badge("", null);
+        TextField suche = UiKit.textfeld("", "Name oder E-Mail");
+        suche.setAccessibleText("Suchen");
+        Runnable fuellen = () -> {
+            String q = suche.getText().toLowerCase().trim();
+            List<PD_Mitarbeiter> treffer = new ArrayList<>();
+            for (PD_Mitarbeiter p : alle) {
+                if (q.isEmpty() || (p.getVorname() + " " + p.getNachname() + " " + p.getEmail()).toLowerCase().contains(q)) treffer.add(p);
+            }
+            anzahl.setText(treffer.size() + " von " + alle.size());
+            tabelle.setze(treffer, p -> new Node[]{
+                    person(p.getVorname(), p.getNachname(), p.getNachname() + ", " + p.getVorname()),
+                    UiKit.einzeilig(p.getEmail() == null ? "–" : p.getEmail(), "tab-zahl"),
+                    zustaendigMarken(p)
+            }, p -> app.zeige("stamm-dez-edit", p.getId()));
+        };
+        suche.textProperty().addListener((o, a, n) -> fuellen.run());
+        fuellen.run();
 
-        Label anzahl = UiKit.badge(alle.size() + " von " + alle.size(), null);
-        TextField suche = UiKit.textfeld("", "Name oder E-Mail suchen");
-        suche.setMaxWidth(300);
-        suche.textProperty().addListener((obs, alt, neu) -> {
-            String q = neu.toLowerCase().trim();
-            gefiltert.setPredicate(p -> q.isEmpty()
-                    || (p.getVorname() + " " + p.getNachname() + " " + p.getEmail()).toLowerCase().contains(q));
-            anzahl.setText(gefiltert.size() + " von " + alle.size());
-        });
+        Region suchBox = UiKit.suchfeld(suche);
+        suchBox.setPrefWidth(300);
+        HBox leiste = new HBox(suchBox);
 
-        return UiKit.seite(1000,
-                kopf("stamm-dez-liste", "Dezernat – Übersicht", "Zum Bearbeiten eine Zeile anklicken.", anzahl),
-                suche, tabelle);
+        return UiKit.seite(1040,
+                kopf("Dezernat – Übersicht", "Zum Bearbeiten eine Zeile anklicken.", anzahl),
+                leiste, tabelle);
     }
 
-    static String zustaendigText(PD_Mitarbeiter p) {
-        List<String> t = new ArrayList<>();
-        if (Boolean.TRUE.equals(p.getZustaendigkeitAngestellter())) t.add("Angestellte");
-        if (Boolean.TRUE.equals(p.getZustaendigkeitBeamte())) t.add("Beamte");
-        return t.isEmpty() ? "–" : String.join(", ", t);
+    private static Node zustaendigMarken(PD_Mitarbeiter p) {
+        HBox h = new HBox(6);
+        h.setAlignment(Pos.CENTER_LEFT);
+        if (Boolean.TRUE.equals(p.getZustaendigkeitAngestellter())) h.getChildren().add(UiKit.badge("Angestellte", "green"));
+        if (Boolean.TRUE.equals(p.getZustaendigkeitBeamte())) h.getChildren().add(UiKit.badge("Beamte", "blue"));
+        if (h.getChildren().isEmpty()) h.getChildren().add(UiKit.einzeilig("–", "muted"));
+        return h;
     }
 }

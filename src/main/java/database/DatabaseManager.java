@@ -1,9 +1,9 @@
 package database;
 
+import org.h2.jdbcx.JdbcConnectionPool;
 import org.h2.tools.Server;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 
@@ -12,10 +12,37 @@ public class DatabaseManager {
     private static final String DB_URL = "jdbc:h2:./data/krankmeldungen;AUTO_SERVER=TRUE";
     private static final String USER = "sa";
     private static final String PASSWORD = "";
-    private static boolean webServerGestartet = false;
 
-    public static Connection getConnection() throws SQLException {
-        return DriverManager.getConnection(DB_URL, USER, PASSWORD);
+    // Verbindungspool: hält die Datenbank offen, solange das Programm läuft.
+    // Ohne Pool schließt H2 die Datenbank nach JEDEM Zugriff komplett (inkl. Aufräumen der Datei)
+    // und öffnet sie beim nächsten Zugriff neu – das kostet pro Zugriff ca. 0,2 Sekunden.
+    private static JdbcConnectionPool pool;
+    private static Server webServer;
+
+    /**
+     * Liefert eine Verbindung aus dem Pool. Wie bisher mit try-with-resources verwenden:
+     * close() gibt die Verbindung nur an den Pool zurück, die Datenbank bleibt offen.
+     */
+    public static synchronized Connection getConnection() throws SQLException {
+        if (pool == null) {
+            pool = JdbcConnectionPool.create(DB_URL, USER, PASSWORD);
+        }
+        return pool.getConnection();
+    }
+
+    /**
+     * Beim Beenden des Programms aufrufen: stoppt die Webkonsole und schließt die Datenbank sauber.
+     * Danach öffnet getConnection() bei Bedarf wieder einen neuen Pool.
+     */
+    public static synchronized void shutdown() {
+        if (webServer != null) {
+            webServer.stop();
+            webServer = null;
+        }
+        if (pool != null) {
+            pool.dispose();
+            pool = null;
+        }
     }
 
     public static void initDatabase() {
@@ -112,9 +139,15 @@ public class DatabaseManager {
 
             // Webkonsole nur einmal pro Programmlauf starten – ein zweiter Aufruf von initDatabase()
             // (z. B. aus mehreren Testklassen) würde sonst mit "Port 8082 belegt" fehlschlagen
-            if (!webServerGestartet) {
-                Server.createWebServer("-web", "-webPort", "8082").start();
-                webServerGestartet = true;
+            // "-webDaemon": Die Webkonsole läuft als Hintergrund-Thread und hält das Programm nicht am Leben,
+            // wenn das Fenster geschlossen wird (sonst bleibt der Prozess unsichtbar weiter aktiv).
+            if (webServer == null) {
+                try {
+                    webServer = Server.createWebServer("-web", "-webPort", "8082", "-webDaemon").start();
+                } catch (SQLException e) {
+                    // Die Webkonsole ist nur ein Entwicklungswerkzeug – ohne sie läuft das Programm normal weiter
+                    System.err.println("H2-Webkonsole nicht gestartet (Port 8082 belegt?): " + e.getMessage());
+                }
             }
 
             System.out.println("H2-Datenbank passend zum UML-Modell initialisiert (http://localhost:8082).");
