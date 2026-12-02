@@ -1,5 +1,6 @@
 package database;
 
+import model.Mitarbeiter;
 import model.PD_Mitarbeiter;
 
 import java.sql.*;
@@ -19,8 +20,8 @@ public class PdMitarbeiterRepository {
     public void save(PD_Mitarbeiter pd) throws SQLException {
         String sql = """
             INSERT INTO pd_mitarbeiter (
-                vorname, nachname, email, zustaendigkeit_angestellter, zustaendigkeit_beamte
-            ) VALUES (?, ?, ?, ?, ?)
+                vorname, nachname, anrede, email, zustaendigkeit_angestellter, zustaendigkeit_beamte
+            ) VALUES (?, ?, ?, ?, ?, ?)
             """;
 
         try (Connection conn = DatabaseManager.getConnection();
@@ -43,7 +44,7 @@ public class PdMitarbeiterRepository {
     public void update(PD_Mitarbeiter pd) throws SQLException {
         String sql = """
             UPDATE pd_mitarbeiter SET
-                vorname = ?, nachname = ?, email = ?,
+                vorname = ?, nachname = ?, anrede = ?, email = ?,
                 zustaendigkeit_angestellter = ?, zustaendigkeit_beamte = ?
             WHERE id = ?
             """;
@@ -52,7 +53,7 @@ public class PdMitarbeiterRepository {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             fillStatement(stmt, pd);
-            stmt.setInt(6, pd.getId());
+            stmt.setInt(7, pd.getId());
             stmt.executeUpdate();
         }
     }
@@ -97,6 +98,31 @@ public class PdMitarbeiterRepository {
     }
 
     /**
+     * Liefert die im Personaldezernat zuständigen Personen für einen Mitarbeiter
+     * (Empfänger der Krank-/Gesundmeldung):
+     * Beamtinnen/Beamte → zustaendigkeit_beamte, alle anderen (Beschäftigte, Azubis)
+     * → zustaendigkeit_angestellter. Alphabetisch sortiert; leere Liste, falls niemand hinterlegt ist.
+     */
+    public List<PD_Mitarbeiter> findZustaendigeFuer(Mitarbeiter mitarbeiter) throws SQLException {
+        boolean istBeamter = Boolean.TRUE.equals(mitarbeiter.getBeamter());
+
+        // Spaltenname kommt aus zwei festen Konstanten (keine Benutzereingabe) → kein SQL-Injection-Risiko
+        String spalte = istBeamter ? "zustaendigkeit_beamte" : "zustaendigkeit_angestellter";
+        String sql = "SELECT * FROM pd_mitarbeiter WHERE " + spalte + " = TRUE ORDER BY nachname, vorname";
+
+        List<PD_Mitarbeiter> liste = new ArrayList<>();
+        try (Connection conn = DatabaseManager.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             ResultSet rs = stmt.executeQuery()) {
+
+            while (rs.next()) {
+                liste.add(mapRow(rs));
+            }
+        }
+        return liste;
+    }
+
+    /**
      * Löscht einen PD-Mitarbeiter anhand seiner ID aus der Datenbank.
      */
     public void delete(int id) throws SQLException {
@@ -110,14 +136,15 @@ public class PdMitarbeiterRepository {
 
     /**
      * Hilfsmethode: Überträgt die Java-Attribute eines PD_Mitarbeiter-Objekts
-     * in die SQL-Platzhalter (1 bis 5).
+     * in die SQL-Platzhalter (1 bis 6).
      */
     private void fillStatement(PreparedStatement stmt, PD_Mitarbeiter pd) throws SQLException {
         stmt.setString(1, pd.getVorname());
         stmt.setString(2, pd.getNachname());
-        stmt.setString(3, pd.getEmail());
-        stmt.setBoolean(4, Boolean.TRUE.equals(pd.getZustaendigkeitAngestellter()));
-        stmt.setBoolean(5, Boolean.TRUE.equals(pd.getZustaendigkeitBeamte()));
+        stmt.setString(3, pd.getAnrede());
+        stmt.setString(4, pd.getEmail());
+        stmt.setBoolean(5, Boolean.TRUE.equals(pd.getZustaendigkeitAngestellter()));
+        stmt.setBoolean(6, Boolean.TRUE.equals(pd.getZustaendigkeitBeamte()));
     }
 
     /**
@@ -129,6 +156,7 @@ public class PdMitarbeiterRepository {
         pd.setId(rs.getInt("id"));
         pd.setVorname(rs.getString("vorname"));
         pd.setNachname(rs.getString("nachname"));
+        pd.setAnrede(rs.getString("anrede"));
         pd.setEmail(rs.getString("email"));
         pd.setZustaendigkeitAngestellter(rs.getBoolean("zustaendigkeit_angestellter"));
         pd.setZustaendigkeitBeamte(rs.getBoolean("zustaendigkeit_beamte"));

@@ -62,7 +62,7 @@
                 <artifactId>javafx-maven-plugin</artifactId>
                 <version>0.0.8</version>
                 <configuration>
-                    <mainClass>ui.HelloApplication</mainClass>
+                    <mainClass>ui.KrankmeldungApp</mainClass>
                 </configuration>
             </plugin>
             <plugin>

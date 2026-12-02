@@ -10,6 +10,8 @@ public class Mitarbeiter extends Person{
     private Boolean Beschaeftigter;
     private Boolean Beamter;
     private List<String> WeitereArbeitgeber;
+    // E-Mail-Adressen der weiteren Arbeitgeber (für CC) – gleiche Reihenfolge wie WeitereArbeitgeber
+    private List<String> WeitereArbeitgeberEmails;
     private LocalDateTime ZuletztGearbeitet;
     private LocalDateTime TagWiederaufnahme;
     private LocalDate ArbeitsunfaehigOhneAuVon;
@@ -69,6 +71,14 @@ public class Mitarbeiter extends Person{
 
     public void setWeitereArbeitgeber(List<String> weitereArbeitgeber) {
         WeitereArbeitgeber = weitereArbeitgeber;
+    }
+
+    public List<String> getWeitereArbeitgeberEmails() {
+        return WeitereArbeitgeberEmails;
+    }
+
+    public void setWeitereArbeitgeberEmails(List<String> weitereArbeitgeberEmails) {
+        WeitereArbeitgeberEmails = weitereArbeitgeberEmails;
     }
 
     public LocalDateTime getZuletztGearbeitet() {

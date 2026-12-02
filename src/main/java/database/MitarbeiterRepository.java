@@ -22,12 +22,12 @@ public class MitarbeiterRepository {
         String sql = """
             INSERT INTO mitarbeiter (
                 vorname, nachname, personalnummer, kostenstelle,
-                azubi, beschaeftigter, beamter, weitere_arbeitgeber,
+                azubi, beschaeftigter, beamter, weitere_arbeitgeber, weitere_arbeitgeber_emails,
                 zuletzt_gearbeitet, tag_wiederaufnahme,
                 arbeitsunfaehig_ohne_au_von, arbeitsunfaehig_ohne_au_bis,
                 arbeitsunfaehig_mit_au_von, arbeitsunfaehig_mit_au_bis,
                 eigenverschulden, arbeitsunfall, durch_dritte_verursacht, bemerkung
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
         // try-with-resources schließt Verbindung und Statement am Ende automatisch
@@ -54,6 +54,7 @@ public class MitarbeiterRepository {
             UPDATE mitarbeiter SET
                 vorname = ?, nachname = ?, personalnummer = ?, kostenstelle = ?,
                 azubi = ?, beschaeftigter = ?, beamter = ?, weitere_arbeitgeber = ?,
+                weitere_arbeitgeber_emails = ?,
                 zuletzt_gearbeitet = ?, tag_wiederaufnahme = ?,
                 arbeitsunfaehig_ohne_au_von = ?, arbeitsunfaehig_ohne_au_bis = ?,
                 arbeitsunfaehig_mit_au_von = ?, arbeitsunfaehig_mit_au_bis = ?,
@@ -65,8 +66,8 @@ public class MitarbeiterRepository {
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             fillStatement(stmt, m);
-            // Das 19. Fragezeichen gehört zur WHERE-Bedingung (welche Zeile geändert wird)
-            stmt.setInt(19, m.getId());
+            // Das 20. Fragezeichen gehört zur WHERE-Bedingung (welche Zeile geändert wird)
+            stmt.setInt(20, m.getId());
             stmt.executeUpdate();
         }
     }
@@ -152,35 +153,24 @@ public class MitarbeiterRepository {
 
     /**
      * Hilfsmethode: Überträgt die Java-Attribute eines Mitarbeiter-Objekts
-     * in die SQL-Platzhalter (1 bis 18) und wandelt Java-Typen in SQL-Typen um.
+     * in die SQL-Platzhalter (1 bis 19) und wandelt Java-Typen in SQL-Typen um.
      */
     private void fillStatement(PreparedStatement stmt, Mitarbeiter m) throws SQLException {
-        stmt.setString(1, m.getVorname());
-        stmt.setString(2, m.getNachname());
-        stmt.setInt(3, m.getPersonalnummer());
-        stmt.setInt(4, m.getKostenstelle());
-
-        // Boolean.TRUE.equals(...) verhindert NullPointerExceptions, falls ein Boolean null ist
-        stmt.setBoolean(5, Boolean.TRUE.equals(m.getAzubi()));
-        stmt.setBoolean(6, Boolean.TRUE.equals(m.getBeschaeftigter()));
-        stmt.setBoolean(7, Boolean.TRUE.equals(m.getBeamter()));
-
-        // Liste von Arbeitgebern mit Semikolon zu einem einzigen Text verbinden
-        List<String> ag = m.getWeitereArbeitgeber();
-        stmt.setString(8, (ag == null || ag.isEmpty()) ? null : String.join(";", ag));
+        // Platzhalter 1 bis 9 sind die Stammdaten (gleiche Reihenfolge wie bei updateStammdaten)
+        fillStammdaten(stmt, m);
 
         // LocalDateTime und LocalDate in SQL-Zeitstempel bzw. SQL-Datum umwandeln (falls gesetzt)
-        stmt.setTimestamp(9, m.getZuletztGearbeitet() != null ? Timestamp.valueOf(m.getZuletztGearbeitet()) : null);
-        stmt.setTimestamp(10, m.getTagWiederaufnahme() != null ? Timestamp.valueOf(m.getTagWiederaufnahme()) : null);
-        stmt.setDate(11, m.getArbeitsunfaehigOhneAuVon() != null ? Date.valueOf(m.getArbeitsunfaehigOhneAuVon()) : null);
-        stmt.setDate(12, m.getArbeitsunfaehigOhneAuBis() != null ? Date.valueOf(m.getArbeitsunfaehigOhneAuBis()) : null);
-        stmt.setDate(13, m.getArbeitsunfaehigMitAuVon() != null ? Date.valueOf(m.getArbeitsunfaehigMitAuVon()) : null);
-        stmt.setDate(14, m.getArbeitsunfaehigMitAuBis() != null ? Date.valueOf(m.getArbeitsunfaehigMitAuBis()) : null);
+        stmt.setTimestamp(10, m.getZuletztGearbeitet() != null ? Timestamp.valueOf(m.getZuletztGearbeitet()) : null);
+        stmt.setTimestamp(11, m.getTagWiederaufnahme() != null ? Timestamp.valueOf(m.getTagWiederaufnahme()) : null);
+        stmt.setDate(12, m.getArbeitsunfaehigOhneAuVon() != null ? Date.valueOf(m.getArbeitsunfaehigOhneAuVon()) : null);
+        stmt.setDate(13, m.getArbeitsunfaehigOhneAuBis() != null ? Date.valueOf(m.getArbeitsunfaehigOhneAuBis()) : null);
+        stmt.setDate(14, m.getArbeitsunfaehigMitAuVon() != null ? Date.valueOf(m.getArbeitsunfaehigMitAuVon()) : null);
+        stmt.setDate(15, m.getArbeitsunfaehigMitAuBis() != null ? Date.valueOf(m.getArbeitsunfaehigMitAuBis()) : null);
 
-        stmt.setBoolean(15, Boolean.TRUE.equals(m.getEigenverschulden()));
-        stmt.setBoolean(16, Boolean.TRUE.equals(m.getArbeitsunfall()));
-        stmt.setBoolean(17, Boolean.TRUE.equals(m.getDurchDritteVerursacht()));
-        stmt.setString(18, m.getBemerkung());
+        stmt.setBoolean(16, Boolean.TRUE.equals(m.getEigenverschulden()));
+        stmt.setBoolean(17, Boolean.TRUE.equals(m.getArbeitsunfall()));
+        stmt.setBoolean(18, Boolean.TRUE.equals(m.getDurchDritteVerursacht()));
+        stmt.setString(19, m.getBemerkung());
     }
 
     /**
@@ -188,19 +178,8 @@ public class MitarbeiterRepository {
      * wieder ein vollständiges Java-Mitarbeiter-Objekt zusammen.
      */
     private Mitarbeiter mapRow(ResultSet rs) throws SQLException {
-        Mitarbeiter m = new Mitarbeiter();
-        m.setId(rs.getInt("id"));
-        m.setVorname(rs.getString("vorname"));
-        m.setNachname(rs.getString("nachname"));
-        m.setPersonalnummer(rs.getInt("personalnummer"));
-        m.setKostenstelle(rs.getInt("kostenstelle"));
-        m.setAzubi(rs.getBoolean("azubi"));
-        m.setBeschaeftigter(rs.getBoolean("beschaeftigter"));
-        m.setBeamter(rs.getBoolean("beamter"));
-
-        // Semikolon-getrennten Text wieder in eine Java-Liste zerlegen
-        String ag = rs.getString("weitere_arbeitgeber");
-        m.setWeitereArbeitgeber(ag == null || ag.isBlank() ? new ArrayList<>() : new ArrayList<>(Arrays.asList(ag.split(";"))));
+        // Erst die Stammdaten, danach die krankheitsbezogenen Felder
+        Mitarbeiter m = mapStammdaten(rs);
 
         // SQL-Datumswerte nur dann in LocalDate/LocalDateTime umwandeln, wenn sie nicht NULL sind
         Timestamp zg = rs.getTimestamp("zuletzt_gearbeitet");
@@ -237,11 +216,15 @@ public class MitarbeiterRepository {
                 .toList();
     }
 
+    /**
+     * Lädt alle Mitarbeitenden nur mit ihren Stammdaten (Übersicht 1.3.1.3 und Auswahl-Dropdowns).
+     * Krankheitsdaten werden bewusst nicht abgefragt.
+     */
     public List<Mitarbeiter> findAllForStammdaten() throws SQLException {
         List<Mitarbeiter> liste = new ArrayList<>();
         String sql = """
             SELECT id, personalnummer, vorname, nachname, kostenstelle,
-                   azubi, beschaeftigter, beamter, weitere_arbeitgeber
+                   azubi, beschaeftigter, beamter, weitere_arbeitgeber, weitere_arbeitgeber_emails
             FROM mitarbeiter
             ORDER BY nachname, vorname
             """;
@@ -251,24 +234,141 @@ public class MitarbeiterRepository {
              ResultSet rs = stmt.executeQuery()) {
 
             while (rs.next()) {
-                Mitarbeiter m = new Mitarbeiter();
-                m.setId(rs.getInt("id"));
-                m.setPersonalnummer(rs.getInt("personalnummer"));
-                m.setVorname(rs.getString("vorname"));
-                m.setNachname(rs.getString("nachname"));
-                m.setKostenstelle(rs.getInt("kostenstelle"));
-                m.setAzubi(rs.getBoolean("azubi"));
-                m.setBeschaeftigter(rs.getBoolean("beschaeftigter"));
-                m.setBeamter(rs.getBoolean("beamter"));
-
-                String ag = rs.getString("weitere_arbeitgeber");
-                m.setWeitereArbeitgeber(ag == null || ag.isBlank()
-                        ? new ArrayList<>()
-                        : new ArrayList<>(Arrays.asList(ag.split(";"))));
-
-                liste.add(m);
+                liste.add(mapStammdaten(rs));
             }
         }
         return liste;
+    }
+
+    // ------------------------------------------------------------------
+    // Stammdaten (Entwurf 1.3.1: neu anlegen / bearbeiten / Übersicht)
+    // ------------------------------------------------------------------
+
+    /**
+     * Lädt nur die Stammdaten eines Mitarbeiters (für die Maske "bearbeiten", 1.3.1.2).
+     * Krankheitsdaten werden bewusst nicht abgefragt.
+     * Gibt null zurück, falls kein Eintrag gefunden wurde.
+     */
+    public Mitarbeiter findStammdatenById(int id) throws SQLException {
+        String sql = """
+            SELECT id, personalnummer, vorname, nachname, kostenstelle,
+                   azubi, beschaeftigter, beamter, weitere_arbeitgeber, weitere_arbeitgeber_emails
+            FROM mitarbeiter
+            WHERE id = ?
+            """;
+
+        try (Connection conn = DatabaseManager.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            stmt.setInt(1, id);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return mapStammdaten(rs);
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Ändert NUR die Stammdaten eines Mitarbeiters (Maske "bearbeiten", 1.3.1.2).
+     * Krankheitsdaten einer laufenden Meldung (Zeiträume, Arbeitsunfall, ...) und die
+     * Bemerkung bleiben unverändert. Deshalb diese Methode statt update() verwenden,
+     * wenn der Mitarbeiter über findAllForStammdaten() / findStammdatenById() geladen wurde –
+     * update() würde die dort nicht geladenen Krankheitsfelder mit leeren Werten überschreiben.
+     */
+    public void updateStammdaten(Mitarbeiter m) throws SQLException {
+        String sql = """
+            UPDATE mitarbeiter SET
+                vorname = ?, nachname = ?, personalnummer = ?, kostenstelle = ?,
+                azubi = ?, beschaeftigter = ?, beamter = ?, weitere_arbeitgeber = ?,
+                weitere_arbeitgeber_emails = ?
+            WHERE id = ?
+            """;
+
+        try (Connection conn = DatabaseManager.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            fillStammdaten(stmt, m);
+            // Das 10. Fragezeichen gehört zur WHERE-Bedingung (welche Zeile geändert wird)
+            stmt.setInt(10, m.getId());
+            stmt.executeUpdate();
+        }
+    }
+
+    /**
+     * Prüft, ob eine Personalnummer bereits vergeben ist (z. B. vor dem Speichern in 1.3.1.1 / 1.3.1.2).
+     * Die Tabelle hat keinen UNIQUE-Constraint, deshalb muss die Oberfläche das vorher prüfen.
+     *
+     * @param personalnummer zu prüfende Personalnummer
+     * @param ausserId       ID des Mitarbeiters, der gerade bearbeitet wird (wird ignoriert).
+     *                       Beim Neuanlegen 0 übergeben, da H2 IDs ab 1 vergibt.
+     */
+    public boolean existsPersonalnummer(int personalnummer, int ausserId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM mitarbeiter WHERE personalnummer = ? AND id <> ?";
+
+        try (Connection conn = DatabaseManager.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            stmt.setInt(1, personalnummer);
+            stmt.setInt(2, ausserId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() && rs.getInt(1) > 0;
+            }
+        }
+    }
+
+    /**
+     * Hilfsmethode: Überträgt nur die Stammdaten in die SQL-Platzhalter 1 bis 9.
+     * Wird von save(), update() und updateStammdaten() gemeinsam genutzt.
+     */
+    private void fillStammdaten(PreparedStatement stmt, Mitarbeiter m) throws SQLException {
+        stmt.setString(1, m.getVorname());
+        stmt.setString(2, m.getNachname());
+        stmt.setInt(3, m.getPersonalnummer());
+        stmt.setInt(4, m.getKostenstelle());
+
+        // Boolean.TRUE.equals(...) verhindert NullPointerExceptions, falls ein Boolean null ist
+        stmt.setBoolean(5, Boolean.TRUE.equals(m.getAzubi()));
+        stmt.setBoolean(6, Boolean.TRUE.equals(m.getBeschaeftigter()));
+        stmt.setBoolean(7, Boolean.TRUE.equals(m.getBeamter()));
+
+        // Listen (Arbeitgeber und deren E-Mails) mit Semikolon zu je einem Text verbinden
+        stmt.setString(8, listeZuText(m.getWeitereArbeitgeber()));
+        stmt.setString(9, listeZuText(m.getWeitereArbeitgeberEmails()));
+    }
+
+    /** Verbindet eine Liste mit ";" zu einem Text; leere Liste oder null → NULL in der Datenbank. */
+    private String listeZuText(List<String> liste) {
+        return (liste == null || liste.isEmpty()) ? null : String.join(";", liste);
+    }
+
+    /** Zerlegt einen ";"-getrennten Text wieder in eine Liste; NULL → leere Liste. */
+    private List<String> textZuListe(String text) {
+        return (text == null || text.isBlank())
+                ? new ArrayList<>()
+                : new ArrayList<>(Arrays.asList(text.split(";")));
+    }
+
+    /**
+     * Hilfsmethode: Baut aus einer Datenbankzeile ein Mitarbeiter-Objekt, das nur
+     * die Stammdaten enthält. Wird von mapRow(), findAllForStammdaten() und
+     * findStammdatenById() gemeinsam genutzt.
+     */
+    private Mitarbeiter mapStammdaten(ResultSet rs) throws SQLException {
+        Mitarbeiter m = new Mitarbeiter();
+        m.setId(rs.getInt("id"));
+        m.setPersonalnummer(rs.getInt("personalnummer"));
+        m.setVorname(rs.getString("vorname"));
+        m.setNachname(rs.getString("nachname"));
+        m.setKostenstelle(rs.getInt("kostenstelle"));
+        m.setAzubi(rs.getBoolean("azubi"));
+        m.setBeschaeftigter(rs.getBoolean("beschaeftigter"));
+        m.setBeamter(rs.getBoolean("beamter"));
+
+        // Semikolon-getrennte Texte wieder in Java-Listen zerlegen
+        m.setWeitereArbeitgeber(textZuListe(rs.getString("weitere_arbeitgeber")));
+        m.setWeitereArbeitgeberEmails(textZuListe(rs.getString("weitere_arbeitgeber_emails")));
+        return m;
     }
 }

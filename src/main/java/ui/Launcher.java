@@ -1,9 +1,11 @@
 package ui;
-import database.DatabaseManager;
 
+/**
+ * Startpunkt für die .exe (jpackage): startet die Oberfläche.
+ * Die Datenbank wird in KrankmeldungApp.init() angelegt bzw. migriert.
+ */
 public class Launcher {
     public static void main(String[] args) {
-        DatabaseManager.initDatabase();
-        HelloApplication.main(args);
+        KrankmeldungApp.main(args);
     }
 }
