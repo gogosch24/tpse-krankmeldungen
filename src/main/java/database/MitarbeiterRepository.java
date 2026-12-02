@@ -227,4 +227,48 @@ public class MitarbeiterRepository {
         m.setBemerkung(rs.getString("bemerkung"));
         return m;
     }
+
+    /**
+     * Gibt eine Liste aller gespeicherten Vornamen zurück.
+     */
+    public List<String> findAllVornamen() throws SQLException {
+        return findAll().stream()
+                .map(Mitarbeiter::getVorname)
+                .toList();
+    }
+
+    public List<Mitarbeiter> findAllForStammdaten() throws SQLException {
+        List<Mitarbeiter> liste = new ArrayList<>();
+        String sql = """
+            SELECT id, personalnummer, vorname, nachname, kostenstelle,
+                   azubi, beschaeftigter, beamter, weitere_arbeitgeber
+            FROM mitarbeiter
+            ORDER BY nachname, vorname
+            """;
+
+        try (Connection conn = DatabaseManager.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             ResultSet rs = stmt.executeQuery()) {
+
+            while (rs.next()) {
+                Mitarbeiter m = new Mitarbeiter();
+                m.setId(rs.getInt("id"));
+                m.setPersonalnummer(rs.getInt("personalnummer"));
+                m.setVorname(rs.getString("vorname"));
+                m.setNachname(rs.getString("nachname"));
+                m.setKostenstelle(rs.getInt("kostenstelle"));
+                m.setAzubi(rs.getBoolean("azubi"));
+                m.setBeschaeftigter(rs.getBoolean("beschaeftigter"));
+                m.setBeamter(rs.getBoolean("beamter"));
+
+                String ag = rs.getString("weitere_arbeitgeber");
+                m.setWeitereArbeitgeber(ag == null || ag.isBlank()
+                        ? new ArrayList<>()
+                        : new ArrayList<>(Arrays.asList(ag.split(";"))));
+
+                liste.add(m);
+            }
+        }
+        return liste;
+    }
 }
