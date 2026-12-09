@@ -1,9 +1,11 @@
 package service;
 
+import database.EinstellungenRepository;
 import database.MeldungRepository;
 import database.MitarbeiterRepository;
 import database.PdMitarbeiterRepository;
 import database.SachbearbeiterRepository;
+import model.Einstellungen;
 import model.Gesundmeldung;
 import model.Meldung;
 import model.Mitarbeiter;
@@ -38,6 +40,25 @@ public class StammdatenService {
     private final PdMitarbeiterRepository pdRepo = new PdMitarbeiterRepository();
     private final SachbearbeiterRepository sachbearbeiterRepo = new SachbearbeiterRepository();
     private final MeldungRepository meldungRepo = new MeldungRepository();
+    private final EinstellungenRepository einstellungenRepo = new EinstellungenRepository();
+    private final LoeschService loeschService = new LoeschService();
+
+    /** Die zwei Gruppen, für die im Personaldezernat jemand zuständig ist. */
+    public enum Gruppe {
+        ANGESTELLTE("Angestellte und Azubis"),
+        BEAMTE("Beamte");
+
+        private final String text;
+
+        Gruppe(String text) {
+            this.text = text;
+        }
+
+        /** Für die Oberfläche, z. B. "Angestellte und Azubis". */
+        public String text() {
+            return text;
+        }
+    }
 
     // ==================================================================
     // Mitarbeiter (Entwurf 1.3.1)
@@ -132,8 +153,12 @@ public class StammdatenService {
                 + "Die Meldung wird beim Löschen ebenfalls gelöscht und kann nicht mehr abgeschlossen werden.";
     }
 
-    /** Löscht einen Mitarbeiter. Vorher loeschWarnungMitarbeiter() anzeigen und bestätigen lassen. */
+    /**
+     * Löscht einen Mitarbeiter. Vorher loeschWarnungMitarbeiter() anzeigen und bestätigen lassen.
+     * Die zu seinen Meldungen erzeugten PDF-Dateien werden mitgelöscht.
+     */
     public void mitarbeiterLoeschen(int id) throws SQLException {
+        loeschService.dateienLoeschen(id);
         mitarbeiterRepo.delete(id);
     }
 
@@ -179,6 +204,7 @@ public class StammdatenService {
         }
         pruefenOderAbbrechen(pruefePdMitarbeiter(pd));
         pdRepo.update(pd);
+        standardBereinigen(pd.getId(), pd);
     }
 
     public PD_Mitarbeiter pdLaden(int id) throws SQLException {
@@ -190,9 +216,88 @@ public class StammdatenService {
         return pdRepo.findAll();
     }
 
-    /** Empfänger der Meldung für diesen Mitarbeiter (Beamte bzw. Angestellte/Azubis). */
+    /**
+     * Empfänger der Meldung für diesen Mitarbeiter: genau die eine Standard-Person seiner Gruppe
+     * (Beamte bzw. Angestellte/Azubis). Leere Liste, wenn im Dezernat niemand zuständig ist.
+     */
     public List<PD_Mitarbeiter> zustaendigeFuer(Mitarbeiter m) throws SQLException {
-        return pdRepo.findZustaendigeFuer(m);
+        PD_Mitarbeiter p = standardFuer(gruppeVon(m));
+        return p == null ? List.of() : List.of(p);
+    }
+
+    /** Beamte gehören zur Gruppe Beamte, alle anderen (Beschäftigte, Azubis) zu Angestellte. */
+    public static Gruppe gruppeVon(Mitarbeiter m) {
+        return m != null && Boolean.TRUE.equals(m.getBeamter()) ? Gruppe.BEAMTE : Gruppe.ANGESTELLTE;
+    }
+
+    /** Alle, die für diese Gruppe zuständig sein dürfen (Haken bei der Zuständigkeit), alphabetisch. */
+    public List<PD_Mitarbeiter> kandidaten(Gruppe g) throws SQLException {
+        List<PD_Mitarbeiter> l = new ArrayList<>();
+        for (PD_Mitarbeiter p : pdRepo.findAll()) if (darf(p, g)) l.add(p);
+        return l;
+    }
+
+    private static boolean darf(PD_Mitarbeiter p, Gruppe g) {
+        return g == Gruppe.BEAMTE ? Boolean.TRUE.equals(p.getZustaendigkeitBeamte())
+                : Boolean.TRUE.equals(p.getZustaendigkeitAngestellter());
+    }
+
+    private static Integer gespeicherteId(Einstellungen e, Gruppe g) {
+        return g == Gruppe.BEAMTE ? e.getStandardPdBeamte() : e.getStandardPdAngestellte();
+    }
+
+    private static void setzeId(Einstellungen e, Gruppe g, Integer id) {
+        if (g == Gruppe.BEAMTE) e.setStandardPdBeamte(id);
+        else e.setStandardPdAngestellte(id);
+    }
+
+    /**
+     * Die Person, die zurzeit die Meldungen dieser Gruppe bekommt:
+     * die festgelegte, solange sie noch zuständig ist – sonst die erste zuständige Person (alphabetisch).
+     * null, wenn niemand zuständig ist.
+     */
+    public PD_Mitarbeiter standardFuer(Gruppe g) throws SQLException {
+        List<PD_Mitarbeiter> kandidaten = kandidaten(g);
+        Integer id = gespeicherteId(einstellungenRepo.load(), g);
+        if (id != null) {
+            for (PD_Mitarbeiter p : kandidaten) if (p.getId() == id) return p;
+        }
+        return kandidaten.isEmpty() ? null : kandidaten.get(0);
+    }
+
+    /** true, wenn für die Gruppe ausdrücklich eine (noch zuständige) Person festgelegt ist. */
+    public boolean standardFestgelegt(Gruppe g) throws SQLException {
+        Integer id = gespeicherteId(einstellungenRepo.load(), g);
+        if (id == null) return false;
+        for (PD_Mitarbeiter p : kandidaten(g)) if (p.getId() == id) return true;
+        return false;
+    }
+
+    /** Legt fest, wer die Meldungen dieser Gruppe bekommt. Die Person muss für die Gruppe zuständig sein. */
+    public void standardFestlegen(Gruppe g, int pdId) throws ValidierungException, SQLException {
+        PD_Mitarbeiter p = pdRepo.findById(pdId);
+        if (p == null) throw new ValidierungException(List.of("Diese Person ist nicht (mehr) gespeichert."));
+        if (!darf(p, g)) {
+            throw new ValidierungException(List.of(p.getVorname() + " " + p.getNachname() + " ist nicht für "
+                    + g.text() + " zuständig. Bitte zuerst die Zuständigkeit setzen."));
+        }
+        Einstellungen e = einstellungenRepo.load();
+        setzeId(e, g, pdId);
+        einstellungenRepo.save(e);
+    }
+
+    /** Entfernt die Festlegung, wenn sie auf diese Person zeigt und die Person nicht mehr zuständig ist (oder gelöscht wird). */
+    private void standardBereinigen(int pdId, PD_Mitarbeiter nachher) throws SQLException {
+        Einstellungen e = einstellungenRepo.load();
+        boolean geaendert = false;
+        for (Gruppe g : Gruppe.values()) {
+            Integer id = gespeicherteId(e, g);
+            if (id != null && id == pdId && (nachher == null || !darf(nachher, g))) {
+                setzeId(e, g, null);
+                geaendert = true;
+            }
+        }
+        if (geaendert) einstellungenRepo.save(e);
     }
 
     /**
@@ -224,6 +329,7 @@ public class StammdatenService {
     /** Löscht eine Person aus dem Personaldezernat. Vorher loeschWarnungPd() anzeigen. */
     public void pdLoeschen(int id) throws SQLException {
         pdRepo.delete(id);
+        standardBereinigen(id, null);
     }
 
     // ==================================================================

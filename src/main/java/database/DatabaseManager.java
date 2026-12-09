@@ -106,12 +106,28 @@ public class DatabaseManager {
             );
             """;
 
+        // Alle PDF-Dateien, die zu einer Meldung erzeugt wurden – damit sie mit der Meldung gelöscht werden
+        // können (Löschfrist). Eigene Tabelle, weil die Meldung beim Wechsel zur Gesundmeldung überschrieben wird.
+        String sqlMeldungDatei = """
+            CREATE TABLE IF NOT EXISTS meldung_datei (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                mitarbeiter_id INT NOT NULL,
+                pfad VARCHAR(1000) NOT NULL,
+                erstellt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (mitarbeiter_id, pfad),
+                FOREIGN KEY (mitarbeiter_id) REFERENCES mitarbeiter(id) ON DELETE CASCADE
+            );
+            """;
+
         String sqlEinstellungen = """
             CREATE TABLE IF NOT EXISTS einstellungen (
                 id INT PRIMARY KEY,
                 speicherort VARCHAR(500),
                 mail_vorlage VARCHAR(2000),
-                meldende_stelle VARCHAR(200)
+                meldende_stelle VARCHAR(200),
+                loeschfrist_tage INT,
+                standard_pd_angestellte INT,
+                standard_pd_beamte INT
             );
             """;
 
@@ -122,7 +138,10 @@ public class DatabaseManager {
             "ALTER TABLE mitarbeiter ADD COLUMN IF NOT EXISTS weitere_arbeitgeber_emails VARCHAR(1000)",
             "ALTER TABLE sachbearbeiter ADD COLUMN IF NOT EXISTS telefonnummer VARCHAR(50)",
             "ALTER TABLE pd_mitarbeiter ADD COLUMN IF NOT EXISTS anrede VARCHAR(10)",
-            "ALTER TABLE einstellungen ADD COLUMN IF NOT EXISTS meldende_stelle VARCHAR(200)"
+            "ALTER TABLE einstellungen ADD COLUMN IF NOT EXISTS meldende_stelle VARCHAR(200)",
+            "ALTER TABLE einstellungen ADD COLUMN IF NOT EXISTS loeschfrist_tage INT",
+            "ALTER TABLE einstellungen ADD COLUMN IF NOT EXISTS standard_pd_angestellte INT",
+            "ALTER TABLE einstellungen ADD COLUMN IF NOT EXISTS standard_pd_beamte INT"
         };
 
         try (Connection conn = getConnection();
@@ -133,6 +152,7 @@ public class DatabaseManager {
             stmt.execute(sqlSachbearbeiter);
             stmt.execute(sqlPdMitarbeiter);
             stmt.execute(sqlEinstellungen);
+            stmt.execute(sqlMeldungDatei);
             for (String migration : sqlMigrationen) {
                 stmt.execute(migration);
             }

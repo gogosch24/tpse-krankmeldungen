@@ -6,20 +6,28 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TextFormatter;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
+import javafx.stage.FileChooser;
 import model.Einstellungen;
 import model.PD_Mitarbeiter;
 import model.Sachbearbeiter;
+import service.LoeschService;
+import service.MailEntwurf;
+import service.MailProgramm;
+import service.PdfFormularService.Formular;
 import service.ValidierungException;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -94,22 +102,120 @@ final class EinstellungenSeiten {
         TextField db = UiKit.textfeld(Path.of("data", "krankmeldungen.mv.db").toAbsolutePath().toString(), "");
         db.setEditable(false);
 
+        // ---- Löschfrist ----
+        TextField frist = UiKit.textfeld(e.getLoeschfristTage() == null ? "" : String.valueOf(e.getLoeschfristTage()), "z. B. 30");
+        frist.setTextFormatter(new TextFormatter<String>(c -> c.getControlNewText().matches("\\d{0,4}") ? c : null));
+        frist.setPrefWidth(110);
+        frist.setMaxWidth(110);
+        HBox fristZeile = new HBox(10, frist, UiKit.einzeilig("Tage nach der Rückkehr", "muted"));
+        fristZeile.setAlignment(Pos.CENTER_LEFT);
+        Feld fristFeld = new Feld("Aufbewahrungsfrist", fristZeile,
+                "Leer lassen: Es wird nichts automatisch gelöscht. Offene Meldungen werden nie gelöscht.");
+        Label vorschau = UiKit.text("", "fett");
+        Label vorschauNamen = UiKit.text("", "help");
+        Button aufraeumen = UiKit.knopfMitIcon("trash", "Jetzt aufräumen");
+        Runnable zeigeVorschau = () -> {
+            fristFeld.ok();
+            List<String> fehler = LoeschService.pruefeFrist(frist.getText());
+            if (!fehler.isEmpty()) {
+                fristFeld.fehler(fehler.get(0));
+                vorschau.setText("");
+                vorschauNamen.setText("");
+                aufraeumen.setDisable(true);
+                return;
+            }
+            if (frist.getText().isBlank()) {
+                vorschau.setText("Keine automatische Löschung.");
+                vorschauNamen.setText("Abgeschlossene Meldungen bleiben, bis sie unter „Aktuelle Meldungen“ von Hand gelöscht werden.");
+                aufraeumen.setDisable(true);
+                return;
+            }
+            try {
+                List<LoeschService.Faellig> f = app.loeschen.faellige(LocalDate.now(), Integer.parseInt(frist.getText().trim()));
+                vorschau.setText(f.isEmpty() ? "Zurzeit ist nichts zu löschen."
+                        : UiKit.anzahl(f.size(), "abgeschlossene Meldung ist", "abgeschlossene Meldungen sind") + " älter als die Frist.");
+                vorschauNamen.setText(f.isEmpty() ? "Beim Start des Programms wird automatisch aufgeräumt." : namenListe(f));
+                aufraeumen.setDisable(f.isEmpty());
+            } catch (Exception ex) {
+                app.fehler(ex);
+            }
+        };
+        frist.textProperty().addListener((o, a, n) -> zeigeVorschau.run());
+        zeigeVorschau.run();
+        aufraeumen.setOnAction(ev -> {
+            try {
+                Integer tage = Integer.parseInt(frist.getText().trim());
+                List<LoeschService.Faellig> f = app.loeschen.faellige(LocalDate.now(), tage);
+                app.bestaetigen(UiKit.anzahl(f.size(), "Meldung", "Meldungen") + " endgültig löschen?",
+                        namenListe(f) + "\n\nGelöscht werden die Meldungen und die dazu gespeicherten PDF-Dateien. "
+                                + "Die Stammdaten bleiben erhalten. Die Frist von " + tage + " Tagen wird gespeichert.",
+                        "Löschen", () -> {
+                            aufraeumen.setDisable(true);
+                            app.imHintergrund(() -> {
+                                app.loeschen.fristSpeichern(tage);
+                                return app.loeschen.aufraeumen(LocalDate.now());
+                            }, erg -> {
+                                zeigeErgebnis(erg);
+                                zeigeVorschau.run();
+                            }, ex -> {
+                                aufraeumen.setDisable(false);
+                                app.fehler(ex);
+                            });
+                        });
+            } catch (Exception ex) {
+                app.fehler(ex);
+            }
+        });
+
         Button speichern = UiKit.knopfMitIcon("check", "Änderungen speichern", "btn-primary");
-        speichern.setOnAction(ev -> speichere(x -> x.setSpeicherort(pfad.getText().isBlank() ? null : Path.of(pfad.getText().trim()))));
+        speichern.setOnAction(ev -> {
+            if (!LoeschService.pruefeFrist(frist.getText()).isEmpty()) {
+                frist.requestFocus();
+                return;
+            }
+            Integer tage = frist.getText().isBlank() ? null : Integer.valueOf(frist.getText().trim());
+            speichere(x -> {
+                x.setSpeicherort(pfad.getText().isBlank() ? null : Path.of(pfad.getText().trim()));
+                x.setLoeschfristTage(tage);
+            });
+        });
 
         return UiKit.seite(780,
                 kopf("Speicherort", "Ablage der PDF-Dateien, Datenbank und Löschfristen."),
                 UiKit.karte(UiKit.einzeilig("Ablage der PDF-Dateien", "h2"),
                         new Feld("Speicherort", new HBox(8, pfad, waehlen),
-                                "Ein Laufwerk, auf das alle Bearbeiterinnen zugreifen können. Ein geschützter Ordner ist ebenfalls möglich."),
+                                "Ein Laufwerk, auf das alle Bearbeiterinnen zugreifen können. Leer: Ordner data/meldungen im Programmordner."),
                         new Feld("Datenbank-Datei", db, "Enthält Stammdaten und offene Vorgänge. Wird zurzeit im Startordner des Programms angelegt.")),
-                UiKit.karte(UiKit.einzeilig("Löschfristen", "h2"),
-                        UiKit.muted("Dauerhaft bleiben nur die Stammdaten. Abgeschlossene Vorgänge und ihre PDF-Dateien sollen automatisch gelöscht werden."),
-                        new HBox(10,
-                                app.knopfNochNichtFertig("clock", "Aufbewahrungsfrist festlegen", "Die Aufbewahrungsfrist für abgeschlossene Vorgänge"),
-                                app.knopfNochNichtFertig("trash", "Jetzt aufräumen", "Das automatische Löschen abgeschlossener Vorgänge")),
-                        UiKit.help("Zum Testen lassen sich Meldungen unter „Aktuelle Meldungen“ von Hand löschen.")),
+                UiKit.karte(UiKit.einzeilig("Löschfrist", "h2"),
+                        UiKit.muted("Dauerhaft bleiben nur die Stammdaten. Abgeschlossene Meldungen und ihre PDF-Dateien werden nach Ablauf der Frist "
+                                + "gelöscht – automatisch beim Programmstart oder hier sofort."),
+                        fristFeld,
+                        new VBox(3, vorschau, vorschauNamen),
+                        new HBox(aufraeumen)),
                 rechts(speichern));
+    }
+
+    /** "Berger, Jonas (zurück seit 01.11.2026)" – höchstens sechs, dann "und n weitere". */
+    private static String namenListe(List<LoeschService.Faellig> f) {
+        List<String> n = new java.util.ArrayList<>();
+        for (int i = 0; i < Math.min(6, f.size()); i++) {
+            LoeschService.Faellig x = f.get(i);
+            n.add(x.mitarbeiter().getNachname() + ", " + x.mitarbeiter().getVorname() + " (zurück seit " + UiKit.datum(x.stichtag()) + ")");
+        }
+        String text = String.join("\n", n);
+        if (f.size() > 6) text += "\nund " + (f.size() - 6) + " weitere";
+        return text;
+    }
+
+    /** Meldung nach dem Aufräumen. */
+    private void zeigeErgebnis(LoeschService.Ergebnis erg) {
+        if (!erg.vollstaendig()) {
+            app.toast(UiKit.anzahl(erg.meldungen(), "Meldung", "Meldungen") + " gelöscht. " + erg.nichtLoeschbar().size()
+                    + " PDF-Datei(en) waren geöffnet und bleiben bis zum nächsten Aufräumen.", "warn");
+        } else {
+            app.toast(UiKit.anzahl(erg.meldungen(), "Meldung", "Meldungen") + " und "
+                    + UiKit.anzahl(erg.dateien(), "PDF-Datei", "PDF-Dateien") + " gelöscht.");
+        }
     }
 
     // ------------------------------------------------------------------
@@ -159,8 +265,29 @@ final class EinstellungenSeiten {
                 UiKit.karte(UiKit.einzeilig("Versand über Outlook", "h2"),
                         UiKit.muted("Das Programm öffnet einen fertigen Entwurf in Outlook, mit Empfänger, Betreff, Text und PDF. "
                                 + "Gesendet wird dort von Hand, mit der gewohnten Signatur."),
-                        new HBox(app.knopfNochNichtFertig("ext", "Outlook-Anbindung testen", "Das Öffnen eines Outlook-Entwurfs"))),
+                        new HBox(testKnopf(text))),
                 rechts(speichern));
+    }
+
+    /** Öffnet einen Test-Entwurf (ohne Empfänger und Anhang) mit dem aktuellen Text der Vorlage. */
+    private Button testKnopf(TextArea text) {
+        String name = MailProgramm.istWindows() ? "Outlook-Anbindung testen" : "Mailprogramm testen";
+        Button b = UiKit.knopfMitIcon("ext", name);
+        b.setOnAction(ev -> {
+            b.setDisable(true);
+            String inhalt = text.getText().replace("{art}", "Krank- und Gesundmeldung").replace("{empfaenger}", "Frau Schreiber")
+                    .replace("{vorname}", "Jonas").replace("{nachname}", "Berger");
+            MailEntwurf test = new MailEntwurf(List.of(), List.of(), "Test: Krank- und Gesundmeldung für Berger, Jonas", inhalt, List.of());
+            app.imHintergrund(() -> MailProgramm.oeffne(test), erg -> {
+                b.setDisable(false);
+                app.toast("Test-Entwurf geöffnet. Bitte dort verwerfen.");
+            }, ex -> {
+                b.setDisable(false);
+                KrankmeldungApp.protokolliere(ex);
+                app.toast("Kein Mailprogramm gefunden: " + KrankmeldungApp.kurz(ex), "err");
+            });
+        });
+        return b;
     }
 
     // ------------------------------------------------------------------
@@ -171,18 +298,39 @@ final class EinstellungenSeiten {
         Einstellungen e = app.einstellungenRepo.load();
         VBox vorlagen = new VBox();
         vorlagen.getStyleClass().addAll("card", "tab");
-        String[][] liste = {
-                {"Krank- und Gesundmeldung ohne AU-B", "Krank_Gesundmeldung_ohne_AU-B_12.22.pdf", "Dezember 2022"},
-                {"Krankmeldung mit AU-B", "Krankmeldung_mit_AU-B_03.23.pdf", "März 2023"},
-                {"Gesundmeldung", "Gesundmeldung_Stand_12.2022.pdf", "Dezember 2022"}};
+        Formular[] liste = Formular.values();
         for (int i = 0; i < liste.length; i++) {
-            String[] v = liste[i];
+            Formular f = liste[i];
+            boolean eigen = app.pdf.hatEigeneVorlage(f);
             Label pdf = new Label("PDF");
             pdf.getStyleClass().add("pdf-icon");
-            VBox texte = new VBox(1, UiKit.einzeilig(v[0], "tab-name"), UiKit.einzeilig(v[1], "muted", "mono"));
+            String datei = eigen ? "Ausgetauscht: " + app.pdf.eigeneVorlage(f).toAbsolutePath() : f.vorlage();
+            Label dateiLabel = UiKit.einzeilig(datei, "muted", "mono");
+            dateiLabel.setMinWidth(0);
+            VBox texte = new VBox(1, UiKit.einzeilig(f.titel(), "tab-name"), dateiLabel);
+            texte.setMinWidth(0);
             HBox.setHgrow(texte, Priority.ALWAYS);
-            HBox zeile = new HBox(13, pdf, texte, UiKit.badge("Stand " + v[2], null),
-                    app.knopfNochNichtFertig("refresh", "Austauschen", "Das Austauschen der Formular-Vorlage", "btn-sm"));
+
+            Button ansehen = UiKit.knopfMitIcon("ext", "Ansehen", "btn-sm", "btn-ghost");
+            ansehen.setOnAction(ev -> vorlageAnsehen(f));
+            Button austauschen = UiKit.knopfMitIcon("refresh", "Austauschen", "btn-sm");
+            austauschen.setOnAction(ev -> vorlageAustauschen(f, austauschen));
+            HBox zeile = new HBox(13, pdf, texte, UiKit.badge(eigen ? "Eigene Vorlage" : "Stand " + f.stand(), eigen ? "blue" : null), ansehen, austauschen);
+            if (eigen) {
+                Button zurueck = UiKit.knopf("Zurücksetzen", "btn-sm", "btn-ghost");
+                zurueck.setOnAction(ev -> app.bestaetigen("Mitgelieferte Vorlage verwenden?",
+                        "Die ausgetauschte Datei für „" + f.titel() + "“ wird gelöscht. Danach füllt das Programm wieder das mitgelieferte Formular (Stand " + f.stand() + ") aus.",
+                        "Zurücksetzen", () -> {
+                            try {
+                                app.pdf.vorlageZuruecksetzen(f);
+                                app.toast("Mitgelieferte Vorlage wird wieder verwendet");
+                                app.zeige("einst-formular");
+                            } catch (Exception ex) {
+                                app.fehler(ex);
+                            }
+                        }));
+                zeile.getChildren().add(zurueck);
+            }
             zeile.setAlignment(Pos.CENTER_LEFT);
             zeile.getStyleClass().add("tab-zeile");
             if (i == 0) zeile.getStyleClass().add("erste");
@@ -196,13 +344,57 @@ final class EinstellungenSeiten {
 
         return UiKit.seite(780,
                 kopf("Formular-Vorlage", "Die PDF-Formulare, die das Programm ausfüllt."),
-                UiKit.hinweis("info", "Geplante Erweiterung", "Aktualisiert das Personaldezernat ein Formular, wird hier nur die PDF-Datei ausgetauscht."),
+                UiKit.hinweis("info", "Neues Formular vom Personaldezernat?",
+                        "Mit „Austauschen“ die neue PDF-Datei wählen. Das Programm prüft, ob alle Felder vorhanden sind. "
+                                + "Heißen Felder anders, lassen sie sich in data/vorlagen/felder.properties zuordnen."),
                 vorlagen,
                 UiKit.karte(UiKit.einzeilig("Feste Angaben im Formular", "h2"),
                         UiKit.muted("Gelten für das ganze Dezernat, nicht für einzelne Personen."),
                         new Feld("Meldende Stelle", stelle, "Steht oben links im Formular bei „meldende Stelle/Stempel“ und in der Kopfzeile dieses Programms."),
                         UiKit.help("Die Telefonnummer daneben kommt von der jeweiligen Bearbeiterin (Einstellungen, Nutzer).")),
                 rechts(speichern));
+    }
+
+    /** Zeigt die leere Vorlage im PDF-Programm (als Kopie im Temp-Ordner, damit nichts verändert wird). */
+    private void vorlageAnsehen(Formular f) {
+        app.imHintergrund(() -> {
+            Path kopie = Files.createTempFile("Vorlage-" + f.kuerzel() + "-", ".pdf");
+            kopie.toFile().deleteOnExit();
+            Files.write(kopie, app.pdf.vorlageBytes(f));
+            MailProgramm.oeffneDatei(kopie);
+            return null;
+        }, x -> { }, ex -> app.toast("Ließ sich nicht öffnen: " + KrankmeldungApp.kurz(ex), "err"));
+    }
+
+    /** Neue PDF-Datei wählen, prüfen und übernehmen. Passt sie nicht, zeigt ein Dialog die fehlenden Felder. */
+    private void vorlageAustauschen(Formular f, Button knopf) {
+        FileChooser fc = new FileChooser();
+        fc.setTitle("Neue Vorlage für „" + f.titel() + "“ wählen");
+        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("PDF-Formular", "*.pdf", "*.PDF"));
+        File datei = fc.showOpenDialog(knopf.getScene().getWindow());
+        if (datei == null) return;
+        knopf.setDisable(true);
+        app.imHintergrund(() -> {
+            app.pdf.vorlageAustauschen(f, datei.toPath());
+            return null;
+        }, x -> {
+            app.toast("Vorlage „" + f.titel() + "“ ausgetauscht");
+            app.zeige("einst-formular");
+        }, ex -> {
+            knopf.setDisable(false);
+            if (ex instanceof ValidierungException v) {
+                VBox liste = new VBox(4);
+                liste.getChildren().add(UiKit.text("Die Datei „" + datei.getName() + "“ passt nicht zu „" + f.titel() + "“:", "modal-text"));
+                List<String> fehler = v.getFehler();
+                for (String t : fehler.subList(0, Math.min(8, fehler.size()))) liste.getChildren().add(UiKit.text("• " + t, "modal-text"));
+                if (fehler.size() > 8) liste.getChildren().add(UiKit.text("… und " + (fehler.size() - 8) + " weitere.", "muted"));
+                liste.getChildren().add(UiKit.text("Die bisherige Vorlage bleibt in Gebrauch.", "help"));
+                app.dialog("warn", "warn", "Vorlage nicht übernommen", liste,
+                        List.of(new KrankmeldungApp.Aktion("Verstanden", "btn-primary", null)));
+            } else {
+                app.fehler(ex);
+            }
+        });
     }
 
     // ------------------------------------------------------------------
@@ -213,31 +405,13 @@ final class EinstellungenSeiten {
         List<PD_Mitarbeiter> alle = app.service.pdUebersicht();
         Button bearbeiten = UiKit.knopfMitIcon("edit", "Dezernat bearbeiten", "btn-sm");
         bearbeiten.setOnAction(ev -> app.zeige("stamm-dez"));
-        HBox info = UiKit.hinweis("info", "Die Empfänger kommen aus Stammdaten, Dezernat. Dort wird für jede Person angehakt, "
-                + "ob sie für Angestellte oder für Beamte zuständig ist.");
+        HBox info = UiKit.hinweis("info", "Wer für welche Gruppe zuständig sein kann, wird unter Stammdaten, Dezernat angehakt. "
+                + "Hier wählen Sie, wer davon die Meldungen zurzeit bekommt.");
         info.getChildren().add(bearbeiten);
         return UiKit.seite(780,
                 kopf("Empfänger", "Wer bekommt welche Meldung?"),
                 info,
-                gruppe("Angestellte und Azubis", "Meldungen für Beschäftigte und Auszubildende gehen an:",
-                        alle.stream().filter(p -> Boolean.TRUE.equals(p.getZustaendigkeitAngestellter())).toList()),
-                gruppe("Beamte", "Meldungen für Beamtinnen und Beamte gehen an:",
-                        alle.stream().filter(p -> Boolean.TRUE.equals(p.getZustaendigkeitBeamte())).toList()));
-    }
-
-    private Node gruppe(String titel, String sub, List<PD_Mitarbeiter> personen) {
-        VBox k = UiKit.karte(new VBox(2, UiKit.einzeilig(titel, "h2"), UiKit.muted(sub)));
-        if (personen.isEmpty()) {
-            k.getChildren().add(UiKit.hinweis("warn", "Niemand zuständig.", "Meldungen für diese Gruppe haben dann keinen Empfänger."));
-        }
-        for (PD_Mitarbeiter p : personen) {
-            HBox zeile = new HBox(11, UiKit.avatar(p.getVorname(), p.getNachname(), false), new VBox(0,
-                    UiKit.einzeilig((p.getAnrede() == null ? "" : p.getAnrede() + " ") + p.getVorname() + " " + p.getNachname(), "tab-name"),
-                    UiKit.einzeilig(p.getEmail() == null ? "–" : p.getEmail(), "prow-sub")));
-            zeile.setAlignment(Pos.CENTER_LEFT);
-            k.getChildren().add(zeile);
-        }
-        return k;
+                alle.isEmpty() ? UiKit.platzhalter("Es ist noch niemand im Dezernat angelegt.") : new ZustaendigKarte(app, null).knoten());
     }
 
     // ------------------------------------------------------------------

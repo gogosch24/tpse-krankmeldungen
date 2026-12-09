@@ -498,31 +498,12 @@
 .count-zahl { -fx-font-size: 30px; -fx-font-weight: bold; }
 .count-zahl.bad { -fx-text-fill: -rot; }
 
-/* Formular-Vorschau als Blatt Papier */
+/* Vorschau des echten, ausgefüllten PDF-Formulars */
 .paperwrap { -fx-background-color: #e3e6ed; -fx-background-radius: 12; -fx-border-color: -linie; -fx-border-radius: 12; -fx-padding: 18; }
-.paper {
-    -fx-background-color: white; -fx-padding: 0 0 26 0;
-    -fx-effect: dropshadow(gaussian, rgba(20,22,30,0.20), 22, 0, 0, 8);
-}
-.paper-band { -fx-background-color: -rot; -fx-min-height: 9; -fx-max-height: 9; }
-.paper-regel { -fx-background-color: #111111; -fx-min-height: 2; -fx-max-height: 2; }
-.paper-inhalt { -fx-padding: 22 34 0 38; }
-.paper .label { -fx-font-family: "serif"; -fx-font-size: 12.5px; -fx-text-fill: #111111; }
-.paper .paper-titel { -fx-font-size: 20px; -fx-font-weight: bold; }
-.paper .paper-klein { -fx-font-size: 10.5px; }
-.paper .paper-fett { -fx-font-weight: bold; }
-.paper .fv {
-    -fx-font-family: "Source Sans 3 Semibold"; -fx-font-size: 13px; -fx-text-fill: #123f8a;
-    -fx-border-color: transparent transparent #111111 transparent; -fx-padding: 0 5 1 5; -fx-min-width: 70;
-}
-.paper .fv-frei { -fx-border-color: transparent; -fx-min-width: 0; }
-.paper-kasten { -fx-border-color: #111111; -fx-border-width: 2; }
-.paper-kasten-links { -fx-border-color: transparent #111111 transparent transparent; -fx-border-width: 2; -fx-padding: 8 12; }
-.paper-kasten-rechts { -fx-padding: 8 12; }
-.paper .kreuz {
-    -fx-border-color: #111111; -fx-border-width: 1.5; -fx-min-width: 15; -fx-min-height: 15; -fx-max-width: 15; -fx-max-height: 15;
-    -fx-alignment: center; -fx-font-family: "Source Sans 3"; -fx-font-weight: bold; -fx-font-size: 11px; -fx-text-fill: #123f8a; -fx-padding: 0;
-}
+.pdf-blatt { -fx-effect: dropshadow(gaussian, rgba(20,22,30,0.20), 22, 0, 0, 8); }
+.pdf-laden { -fx-background-color: white; -fx-min-height: 520; -fx-padding: 24; }
+.pdf-laden .progress-indicator { -fx-progress-color: -rot; }
+.fehlertext { -fx-text-fill: -rot; -fx-font-size: 12.5px; }
 
 .filechip { -fx-background-color: white; -fx-border-color: -linie; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 9 12; }
 .pdf-icon {
@@ -568,3 +549,17 @@
     -fx-font-family: "Source Sans 3"; -fx-font-size: 12.5px; -fx-padding: 5 9;
     -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.25), 10, 0, 0, 3);
 }
+
+/* Wer bekommt die Meldungen? (Dezernat-Übersicht, Einstellungen → Empfänger) */
+.zust-karte { -fx-spacing: 18; }
+.zust-titel { -fx-font-family: "Source Sans 3 Semibold"; -fx-font-size: 16.5px; }
+.zust-linie { -fx-background-color: -linie2; -fx-min-height: 1; -fx-max-height: 1; }
+.zust-ok { -fx-text-fill: -gruen; -fx-font-size: 13px; -fx-font-family: "Source Sans 3 Semibold"; }
+.zust-ok .ic { -fx-stroke: -gruen; -fx-stroke-width: 2.4; }
+.zust-offen { -fx-text-fill: -gelb; -fx-font-size: 13px; }
+.zust-offen .ic { -fx-stroke: -gelb; }
+.badge-standard { -fx-padding: 1 10 2 7; -fx-border-radius: 99; -fx-border-width: 1.2; }
+.badge-green.badge-standard { -fx-border-color: -gruen; }
+.badge-blue.badge-standard { -fx-border-color: -blau; }
+.badge-green.badge-standard .ic { -fx-stroke: -gruen; -fx-stroke-width: 2.6; }
+.badge-blue.badge-standard .ic { -fx-stroke: -blau; -fx-stroke-width: 2.6; }

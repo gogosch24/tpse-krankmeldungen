@@ -30,6 +30,8 @@ import javafx.util.Duration;
 import model.Gesundmeldung;
 import model.Meldung;
 import model.Sachbearbeiter;
+import service.LoeschService;
+import service.PdfFormularService;
 import service.StammdatenService;
 
 import java.io.IOException;
@@ -49,6 +51,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /**
  * Hauptfenster der Testoberfläche (nach dem Mockup "Krank- und Gesundmeldung, schlanke Variante").
@@ -92,6 +98,15 @@ public class KrankmeldungApp extends Application {
     final MitarbeiterRepository mitarbeiterRepo = new MitarbeiterRepository();
     final MeldungRepository meldungRepo = new MeldungRepository();
     final EinstellungenRepository einstellungenRepo = new EinstellungenRepository();
+    final PdfFormularService pdf = new PdfFormularService();
+    final LoeschService loeschen = new LoeschService();
+
+    /** Für alles, was dauern kann (PDF ausfüllen, Outlook starten), damit das Fenster nie hängt. */
+    private final ExecutorService hintergrund = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "hintergrund");
+        t.setDaemon(true); // hält das Programm beim Schließen nicht fest
+        return t;
+    });
 
     private final StackPane inhalt = new StackPane();
     private final StackPane dialogEbene = new StackPane();
@@ -119,6 +134,23 @@ public class KrankmeldungApp extends Application {
         fenster = stage;
         Locale.setDefault(Locale.GERMANY); // deutscher Kalender im Datumsfeld
         ladeSchriften();
+        // PDFBox sucht beim ersten Ausfüllen die Schriften des Rechners (einige Sekunden).
+        // Das passiert jetzt im Hintergrund – die erste Vorschau ist danach sofort da.
+        imHintergrund(() -> {
+            pdf.vorwaermen();
+            return null;
+        }, x -> { }, KrankmeldungApp::protokolliere);
+        // Löschfrist: abgeschlossene Meldungen, deren Frist abgelaufen ist, samt PDF-Dateien löschen
+        imHintergrund(() -> loeschen.aufraeumen(LocalDate.now()), erg -> {
+            if (erg.meldungen() > 0) {
+                toast(UiKit.anzahl(erg.meldungen(), "abgeschlossene Meldung", "abgeschlossene Meldungen")
+                        + " nach Ablauf der Löschfrist gelöscht.");
+                if ("start".equals(seite) || "meldungen".equals(seite)) zeige(seite);
+            }
+            if (!erg.vollstaendig()) {
+                toast(erg.nichtLoeschbar().size() + " PDF-Datei(en) ließen sich nicht löschen (geöffnet?). Nächster Versuch beim nächsten Start.", "warn");
+            }
+        }, KrankmeldungApp::protokolliere);
         // Fehler in Klick-Aktionen nicht still verschlucken, sondern anzeigen und protokollieren
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> {
             protokolliere(e);
@@ -413,6 +445,25 @@ public class KrankmeldungApp extends Application {
                 UiKit.menuZeile("s", "users", "Stammdaten", "Mitarbeiter und Dezernat anlegen, bearbeiten, ansehen.", () -> zeige("stamm"), true),
                 UiKit.menuZeile("v", "list", "Aktuelle Meldungen", stand, () -> zeige("meldungen"), true)));
         return UiKit.rahmen(seiteInhalt, 680);
+    }
+
+    // ------------------------------------------------------------------
+    // Arbeit im Hintergrund
+    // ------------------------------------------------------------------
+
+    /**
+     * Führt arbeit außerhalb des JavaFX-Threads aus. Danach läuft danach (bzw. beiFehler) wieder im
+     * JavaFX-Thread und darf die Oberfläche ändern.
+     */
+    <T> void imHintergrund(Callable<T> arbeit, Consumer<T> danach, Consumer<Throwable> beiFehler) {
+        hintergrund.submit(() -> {
+            try {
+                T ergebnis = arbeit.call();
+                Platform.runLater(() -> danach.accept(ergebnis));
+            } catch (Throwable e) {
+                Platform.runLater(() -> beiFehler.accept(e));
+            }
+        });
     }
 
     // ------------------------------------------------------------------

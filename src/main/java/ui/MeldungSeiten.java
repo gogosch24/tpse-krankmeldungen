@@ -1,18 +1,23 @@
 package ui;
 
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.geometry.VPos;
-import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.Label;
+import javafx.scene.control.ProgressIndicator;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
+import javafx.scene.image.PixelFormat;
+import javafx.scene.image.WritableImage;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
@@ -30,8 +35,16 @@ import model.PD_Mitarbeiter;
 import model.Sachbearbeiter;
 import model.mitAttest;
 import model.ohneAttest;
+import service.LoeschService;
+import service.MailEntwurf;
+import service.MailProgramm;
+import service.PdfFormularService;
+import service.PdfFormularService.Formular;
+import service.StammdatenService;
 
+import java.awt.image.BufferedImage;
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -43,6 +56,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -50,11 +64,24 @@ import java.util.regex.Pattern;
  * Krankmeldung (Skizze 1.1), Gesundmeldung (1.2), "Prüfen und senden" (②) und Aktuelle Meldungen (1.4).
  *
  * Gespeichert wird über MitarbeiterRepository.update() (Krankheitsdaten) und MeldungRepository (Meldung).
- * PDF und Outlook gibt es in der Logik noch nicht – diese Knöpfe zeigen "Noch nicht fertig".
+ * Das PDF füllt PdfFormularService aus, den E-Mail-Entwurf öffnet MailProgramm.
  */
 final class MeldungSeiten {
 
     private final KrankmeldungApp app;
+
+    /** Zuletzt gewählter Ordner bei „PDF speichern …“ (gilt, solange das Programm läuft). */
+    private static File letzterExportOrdner;
+
+    /** Startordner für „PDF speichern …“: Dokumente, sonst der Benutzerordner. */
+    private static File standardExportOrdner() {
+        File home = new File(System.getProperty("user.home", "."));
+        for (String name : List.of("Documents", "Dokumente")) {
+            File d = new File(home, name);
+            if (d.isDirectory()) return d;
+        }
+        return home;
+    }
 
     MeldungSeiten(KrankmeldungApp app) {
         this.app = app;
@@ -79,6 +106,7 @@ final class MeldungSeiten {
                 .thenComparing(m -> m.getMitarbeiter().getNachname(), String.CASE_INSENSITIVE_ORDER));
         long offen = alle.stream().filter(MeldungSeiten::istOffen).count();
 
+        Integer frist = app.loeschen.frist();
         Tabelle<Meldung> tabelle = new Tabelle<>(new double[]{32, 34, 24, 10},
                 new String[]{"Person", "Stand", "Zuletzt bearbeitet", ""}, "Im Moment gibt es keine Meldungen.");
         tabelle.setze(alle, m -> {
@@ -90,20 +118,49 @@ final class MeldungSeiten {
             String[] st = stand(m);
             HBox standBox = new HBox(8, UiKit.badge(st[1], st[0]));
             if (st[2] != null) standBox.getChildren().add(UiKit.einzeilig(st[2], "prow-sub"));
+            LocalDate loeschAb = LoeschService.loeschenAb(m, frist);
+            if (loeschAb != null) {
+                Label l = UiKit.einzeilig(loeschAb.isAfter(LocalDate.now()) ? "Löschung am " + UiKit.datum(loeschAb) : "Löschfrist abgelaufen", "prow-sub");
+                l.setGraphic(UiKit.icon("clock", 14));
+                l.setGraphicTextGap(5);
+                standBox.getChildren().add(l);
+            }
             standBox.setAlignment(Pos.CENTER_LEFT);
 
             Button loeschen = UiKit.iconKnopf("trash", "Meldung löschen", "btn-ghost", "btn-danger");
-            loeschen.setOnAction(e -> app.bestaetigen("Meldung löschen?",
-                    "Die Meldung für " + ma.getVorname() + " " + ma.getNachname() + " wird gelöscht und die Krankheitsdaten werden zurückgesetzt. "
-                            + "Die Stammdaten bleiben erhalten.", "Löschen", () -> {
-                        try {
-                            app.meldungRepo.deleteByMitarbeiterId(ma.getId());
-                            app.toast("Meldung gelöscht", "warn");
-                            app.zeige("meldungen");
-                        } catch (Exception ex) {
-                            app.fehler(ex);
-                        }
-                    }));
+            loeschen.setOnAction(e -> {
+                List<Path> dateien = List.of();
+                try {
+                    dateien = app.loeschen.dateienZu(ma.getId());
+                } catch (Exception ex) {
+                    KrankmeldungApp.protokolliere(ex);
+                }
+                StringBuilder liste = new StringBuilder();
+                for (int i = 0; i < Math.min(5, dateien.size()); i++) {
+                    Path d = dateien.get(i);
+                    liste.append("\n• ").append(d.getFileName()).append("  (").append(d.getParent() == null ? "" : d.getParent().getFileName()).append(")");
+                }
+                if (dateien.size() > 5) liste.append("\n• und ").append(dateien.size() - 5).append(" weitere");
+                app.bestaetigen("Meldung löschen?",
+                        "Die Meldung für " + ma.getVorname() + " " + ma.getNachname() + " wird gelöscht und die Krankheitsdaten werden zurückgesetzt. "
+                                + "Die Stammdaten bleiben erhalten."
+                                + (dateien.isEmpty() ? "" : "\n\nEbenfalls endgültig gelöscht " + (dateien.size() == 1 ? "wird diese PDF-Datei:" : "werden diese " + dateien.size() + " PDF-Dateien:") + liste),
+                        "Löschen", () -> {
+                            try {
+                                LoeschService.Ergebnis erg = app.loeschen.meldungLoeschen(ma.getId());
+                                if (erg.vollstaendig()) {
+                                    app.toast("Meldung gelöscht", "warn");
+                                    app.zeige("meldungen");
+                                } else {
+                                    app.dialog("warn", "warn", "Meldung nicht gelöscht", UiKit.text("Diese PDF-Datei ist gerade in einem anderen Programm geöffnet:\n"
+                                                    + erg.nichtLoeschbar().get(0).getFileName() + "\n\nBitte dort schließen und noch einmal löschen.", "modal-text"),
+                                            List.of(new KrankmeldungApp.Aktion("Verstanden", "btn-primary", null)));
+                                }
+                            } catch (Exception ex) {
+                                app.fehler(ex);
+                            }
+                        });
+            });
             HBox aktion = new HBox(loeschen);
             aktion.setAlignment(Pos.CENTER_RIGHT);
 
@@ -180,6 +237,13 @@ final class MeldungSeiten {
         private boolean elektronisch = true; // Attesttyp: true = eAU über elektronisches Meldeverfahren
         private Path attestDatei;
         private String formular;             // kg / km / gm – welches PDF entstehen würde
+        private byte[] pdfDaten;             // zuletzt ausgefülltes PDF (Prüfen-Schritt), null solange es entsteht
+        // Entwurf: Angaben aus dem Schritt "Angaben". Gespeichert wird erst mit "Vorgang abschließen" –
+        // bis dahin ändert sich am Status der Meldung nichts.
+        private Mitarbeiter entwurfMa;
+        private Meldung entwurfMeldung;
+        private boolean mailGeoeffnet;
+        private int pdfLauf;                 // zählt mit, damit ein veraltetes Ergebnis nichts überschreibt
 
         Assistent(boolean gesund) {
             this.gesund = gesund;
@@ -238,6 +302,18 @@ final class MeldungSeiten {
             gehe(sl.get(Math.min(sl.indexOf(schritt) + 1, sl.size() - 1)), true);
         }
 
+        /** Zur Startseite. Steht im letzten Schritt ein nicht abgeschlossener Vorgang offen, wird vorher gefragt. */
+        private void verlassen() {
+            if ("check".equals(schritt) && entwurfMeldung != null) {
+                app.bestaetigen("Vorgang nicht abschließen?",
+                        (mailGeoeffnet ? "Die E-Mail wurde geöffnet, der Vorgang aber nicht abgeschlossen. " : "")
+                                + "Die Angaben werden nicht gespeichert, der Status von " + ma.getVorname() + " " + ma.getNachname() + " bleibt wie bisher.",
+                        "Ohne Abschließen verlassen", () -> app.zeige("start"));
+            } else {
+                app.zeige("start");
+            }
+        }
+
         private void zurueck() {
             List<String> sl = schritte();
             int idx = sl.indexOf(schritt);
@@ -277,7 +353,7 @@ final class MeldungSeiten {
             List<String> sl = schritte();
             int idx = sl.indexOf(schritt);
             Button abbrechen = UiKit.knopfMitIcon("x", "Abbrechen", "btn-ghost", "btn-sm");
-            abbrechen.setOnAction(e -> app.zeige("start"));
+            abbrechen.setOnAction(e -> verlassen());
 
             HBox zeile = new HBox(12, UiKit.zurueckKnopf(this::zurueck), UiKit.einzeilig(titel(), "h1"));
             if (ma != null && !schritt.equals("mit")) zeile.getChildren().add(UiKit.badge(ma.getNachname() + ", " + ma.getVorname(), null));
@@ -396,12 +472,18 @@ final class MeldungSeiten {
                     {"Personalnummer", String.valueOf(ma.getPersonalnummer())},
                     {"Kostenstelle", String.valueOf(ma.getKostenstelle())},
                     {"Status", StammdatenSeiten.statusText(ma)},
-                    {"Meldung geht an", empf.isEmpty() ? "niemand zuständig" : namen(empf)},
+                    {"Meldung geht an", empf.isEmpty() ? "niemand zuständig" : namen(empf) + " (" + empf.get(0).getEmail() + ")"},
                     UiKit.liste(ma.getWeitereArbeitgeberEmails()).isEmpty() ? null : new String[]{"In Kopie", String.join("; ", ma.getWeitereArbeitgeberEmails())},
                     gesund ? new String[]{"Krank seit", UiKit.datumWt(ersterTag(ma))} : null}));
             if (empf.isEmpty()) {
                 k.getChildren().add(UiKit.hinweis("warn", "Für diese Gruppe ist im Dezernat niemand als zuständig eingetragen.",
                         "Bitte unter Stammdaten, Dezernat nachtragen."));
+            } else {
+                StammdatenService.Gruppe gr = StammdatenService.gruppeVon(ma);
+                if (!app.service.standardFestgelegt(gr) && app.service.kandidaten(gr).size() > 1) {
+                    k.getChildren().add(UiKit.hinweis("info", "Für " + gr.text() + " ist noch keine feste Person gewählt.",
+                            "Festlegen unter Stammdaten, Dezernat, Übersicht."));
+                }
             }
             if (!gesund && istOffen(vorhanden)) {
                 k.getChildren().add(UiKit.hinweis("info", ma.getVorname() + " ist bereits krankgemeldet.",
@@ -669,18 +751,18 @@ final class MeldungSeiten {
         }
 
         /** Neuer Fall: alte Krankheitsdaten einer früheren, abgeschlossenen Meldung entfernen. */
-        private void neuerFallFallsNoetig() {
+        private void neuerFallFallsNoetig(Mitarbeiter ziel) {
             if (!istOffen(vorhanden)) {
-                ma.setZuletztGearbeitet(null);
-                ma.setTagWiederaufnahme(null);
-                ma.setArbeitsunfaehigOhneAuVon(null);
-                ma.setArbeitsunfaehigOhneAuBis(null);
-                ma.setArbeitsunfaehigMitAuVon(null);
-                ma.setArbeitsunfaehigMitAuBis(null);
-                ma.setEigenverschulden(false);
-                ma.setArbeitsunfall(false);
-                ma.setDurchDritteVerursacht(false);
-                ma.setBemerkung(null);
+                ziel.setZuletztGearbeitet(null);
+                ziel.setTagWiederaufnahme(null);
+                ziel.setArbeitsunfaehigOhneAuVon(null);
+                ziel.setArbeitsunfaehigOhneAuBis(null);
+                ziel.setArbeitsunfaehigMitAuVon(null);
+                ziel.setArbeitsunfaehigMitAuBis(null);
+                ziel.setEigenverschulden(false);
+                ziel.setArbeitsunfall(false);
+                ziel.setDurchDritteVerursacht(false);
+                ziel.setBemerkung(null);
             }
         }
 
@@ -739,7 +821,7 @@ final class MeldungSeiten {
                 LocalDate z = zuletzt.getValue();
                 if (z == null) return;
                 try {
-                    neuerFallFallsNoetig();
+                    neuerFallFallsNoetig(ma);
                     ma.setZuletztGearbeitet(z.atTime(16, 0));
                     ma.setArbeitsunfaehigOhneAuVon(UiKit.naechsterArbeitstag(z));
                     ma.setArbeitsunfaehigOhneAuBis(bis.getValue());
@@ -797,7 +879,7 @@ final class MeldungSeiten {
             VBox unfallHinweis = new VBox();
             VBox pruefKarte = UiKit.karte();
             Label fehlerNote = UiKit.einzeilig("", "fnote-err");
-            Button speichern = weiterKnopf("Speichern und weiter");
+            Button speichern = weiterKnopf("Weiter zur Prüfung");
 
             Runnable pruefen = () -> {
                 Pruefung p = new Pruefung();
@@ -850,26 +932,27 @@ final class MeldungSeiten {
 
             speichern.setOnAction(e -> {
                 try {
-                    neuerFallFallsNoetig();
-                    if (!verlaengerung) ma.setZuletztGearbeitet(zuletzt.getValue().atTime(uhrzeit(uhr.getText())));
-                    ma.setArbeitsunfaehigOhneAuVon(ohneVon.getValue());
-                    ma.setArbeitsunfaehigOhneAuBis(ohneBis.getValue());
-                    ma.setArbeitsunfaehigMitAuVon(mitVon.getValue());
-                    ma.setArbeitsunfaehigMitAuBis(mitBis.getValue());
-                    ma.setArbeitsunfall("Ja".equals(unfall.wert()));
-                    ma.setDurchDritteVerursacht("Ja".equals(dritte.wert()));
-                    ma.setEigenverschulden("Ja".equals(eigen.wert()));
-                    if (verlaengerung) ma.setBemerkung("Verlängerung");
-                    app.mitarbeiterRepo.update(ma);
+                    // Nur vormerken – in die Datenbank kommt es erst mit "Vorgang abschließen"
+                    Mitarbeiter e2 = app.mitarbeiterRepo.findById(ma.getId());
+                    neuerFallFallsNoetig(e2);
+                    if (!verlaengerung) e2.setZuletztGearbeitet(zuletzt.getValue().atTime(uhrzeit(uhr.getText())));
+                    e2.setArbeitsunfaehigOhneAuVon(ohneVon.getValue());
+                    e2.setArbeitsunfaehigOhneAuBis(ohneBis.getValue());
+                    e2.setArbeitsunfaehigMitAuVon(mitVon.getValue());
+                    e2.setArbeitsunfaehigMitAuBis(mitBis.getValue());
+                    e2.setArbeitsunfall("Ja".equals(unfall.wert()));
+                    e2.setDurchDritteVerursacht("Ja".equals(dritte.wert()));
+                    e2.setEigenverschulden("Ja".equals(eigen.wert()));
+                    if (verlaengerung) e2.setBemerkung("Verlängerung");
 
                     mitAttest m = new mitAttest();
-                    m.setMitarbeiter(ma);
+                    m.setMitarbeiter(e2);
                     m.setSachbearbeiter(sachbearbeiterListe());
                     m.setAttesttyp(elektronisch);
                     m.setAttestDatei(elektronisch ? null : attestDatei);
-                    app.meldungRepo.saveOrUpdate(m);
+                    entwurfMa = e2;
+                    entwurfMeldung = m;
                     formular = "km";
-                    app.toast("Krankmeldung mit Attest gespeichert");
                     gehe("check", true);
                 } catch (Exception ex) {
                     app.fehler(ex);
@@ -951,7 +1034,7 @@ final class MeldungSeiten {
 
             VBox pruefKarte = UiKit.karte();
             Label fehlerNote = UiKit.einzeilig("", "fnote-err");
-            Button speichern = weiterKnopf("Speichern und weiter");
+            Button speichern = weiterKnopf("Weiter zur Prüfung");
 
             Runnable pruefen = () -> {
                 Pruefung p = new Pruefung();
@@ -993,17 +1076,18 @@ final class MeldungSeiten {
                 try {
                     // Offene Frage im Team: Bei "mit Attest" überschreibt das tatsächliche Ende hier das Datum
                     // der Bescheinigung – ein eigenes Feld "tatsächlich bis" gibt es im Modell noch nicht.
-                    if (mitAu) ma.setArbeitsunfaehigMitAuBis(bis.getValue());
-                    else ma.setArbeitsunfaehigOhneAuBis(bis.getValue());
-                    ma.setTagWiederaufnahme(wieder.getValue().atStartOfDay());
-                    ma.setBemerkung(bemerkung.getText().isBlank() ? null : bemerkung.getText().trim());
-                    app.mitarbeiterRepo.update(ma);
+                    // Nur vormerken – abgeschlossen ist die Meldung erst mit "Vorgang abschließen"
+                    Mitarbeiter e2 = app.mitarbeiterRepo.findById(ma.getId());
+                    if (mitAu) e2.setArbeitsunfaehigMitAuBis(bis.getValue());
+                    else e2.setArbeitsunfaehigOhneAuBis(bis.getValue());
+                    e2.setTagWiederaufnahme(wieder.getValue().atStartOfDay());
+                    e2.setBemerkung(bemerkung.getText().isBlank() ? null : bemerkung.getText().trim());
 
                     Gesundmeldung g = new Gesundmeldung();
-                    g.setMitarbeiter(ma);
+                    g.setMitarbeiter(e2);
                     g.setSachbearbeiter(sachbearbeiterListe());
-                    app.meldungRepo.saveOrUpdate(g);
-                    app.toast("Gesundmeldung gespeichert");
+                    entwurfMa = e2;
+                    entwurfMeldung = g;
                     gehe("check", true);
                 } catch (Exception ex) {
                     app.fehler(ex);
@@ -1035,27 +1119,45 @@ final class MeldungSeiten {
 
         private void schrittPruefen(VBox inhalt) throws SQLException {
             inhalt.setMaxWidth(1120);
-            // Alles frisch aus der Datenbank lesen – so sieht man, was wirklich gespeichert wurde
-            Mitarbeiter m = app.mitarbeiterRepo.findById(ma.getId());
-            Meldung meldung = app.meldungRepo.findByMitarbeiterId(ma.getId());
+            // Angezeigt wird der Entwurf aus dem Schritt "Angaben" – gespeichert ist davon noch nichts
+            Mitarbeiter m = entwurfMa;
+            Meldung meldung = entwurfMeldung;
             if (m == null || meldung == null) {
-                inhalt.getChildren().add(UiKit.hinweis("warn", "Zu dieser Person ist keine Meldung gespeichert."));
+                inhalt.getChildren().add(UiKit.hinweis("warn", "Die Angaben fehlen.", "Bitte einen Schritt zurückgehen und die Angaben erneut bestätigen."));
                 return;
             }
+            mailGeoeffnet = false;
             Einstellungen einst = app.einstellungenRepo.load();
             List<PD_Mitarbeiter> empf = app.service.zustaendigeFuer(m);
             Sachbearbeiter ich = app.aktuellerBearbeiter();
 
-            String artText = "km".equals(formular) ? "Krankmeldung" : "gm".equals(formular) ? "Gesundmeldung" : "Krank- und Gesundmeldung";
-            String dateiname = LocalDate.now() + "_" + ("km".equals(formular) ? "Krankmeldung-mit-Attest" : "gm".equals(formular) ? "Gesundmeldung" : "Krank-und-Gesundmeldung")
-                    + "_" + m.getNachname() + "_" + m.getVorname() + ".pdf";
+            Formular f = Formular.vonKuerzel(formular);
+            String artText = f.art();
+            String dateiname = PdfFormularService.dateiname(f, m, LocalDate.now());
+            // Ablage des Programms (Speicherort bzw. data/meldungen) – nur für den E-Mail-Anhang und die Löschfrist,
+            // in der Oberfläche nicht sichtbar
+            Path ablage = PdfFormularService.zielOrdner(einst);
+            pdfDaten = null;
+            int lauf = ++pdfLauf;
 
-            // ---- links: Formular ----
-            VBox wrap = papierVorschau(papier(m, meldung, einst, empf.isEmpty() ? null : empf.get(0), ich));
+            // ---- links: das echte Formular ----
+            StackPane blatt = new StackPane(ladeAnzeige("Formular wird ausgefüllt …"));
+            blatt.setMinWidth(0);
+            VBox wrap = new VBox(blatt);
+            wrap.getStyleClass().add("paperwrap");
+            wrap.setMinWidth(0);
+
+            Label status = UiKit.text("Speichert eine Kopie des Formulars in einem Ordner Ihrer Wahl.", "help");
+            Button speichern = UiKit.knopfMitIcon("doc", "PDF speichern …", "btn-sm");
+            speichern.setDisable(true);
+            HBox pdfLeiste = new HBox(12, speichern, status);
+            pdfLeiste.setAlignment(Pos.CENTER_LEFT);
+            HBox.setHgrow(status, Priority.ALWAYS);
+
             VBox links = new VBox(10,
-                    new VBox(1, UiKit.einzeilig("1. Formular", "h2"), UiKit.text("Direkt aus der Datenbank gelesen. Blau ist, was das Programm einträgt.", "help")),
-                    wrap,
-                    new HBox(app.knopfNochNichtFertig("doc", "PDF erzeugen", "Das Ausfüllen und Speichern des PDF-Formulars")));
+                    new VBox(1, UiKit.einzeilig("1. Formular", "h2"),
+                            UiKit.text("Das Originalformular „" + f.titel() + "“, ausgefüllt mit Ihren Angaben.", "help")),
+                    wrap, pdfLeiste);
 
             // ---- rechts: E-Mail ----
             FlowPane an = new FlowPane(6, 6);
@@ -1071,9 +1173,13 @@ final class MeldungSeiten {
             nachricht.setWrapText(true);
             nachricht.setPrefRowCount(7);
 
-            VBox anhaenge = new VBox(8, dateiChip("PDF", false, dateiname, "entsteht mit „PDF erzeugen“"));
-            if (meldung instanceof mitAttest a && a.getAttestDatei() != null) {
-                anhaenge.getChildren().add(dateiChip("AU", true, a.getAttestDatei().getFileName().toString(), "Bescheinigung"));
+            Label pdfUnter = UiKit.einzeilig("wird beim Öffnen der E-Mail angehängt", "prow-sub");
+            VBox anhaenge = new VBox(8, dateiChip("PDF", false, dateiname, pdfUnter));
+            Path attest = meldung instanceof mitAttest a ? a.getAttestDatei() : null;
+            if (attest != null) {
+                boolean da = Files.isRegularFile(attest);
+                anhaenge.getChildren().add(dateiChip("AU", true, attest.getFileName().toString(),
+                        UiKit.einzeilig(da ? "Bescheinigung" : "Datei nicht mehr vorhanden – wird nicht angehängt", da ? "prow-sub" : "fehlertext")));
             }
 
             VBox mailKarte = UiKit.karte();
@@ -1084,7 +1190,7 @@ final class MeldungSeiten {
                 mailKarte.getChildren().add(new Feld("An", an, null));
             }
             mailKarte.getChildren().addAll(new Feld("In Kopie", cc, null), new Feld("Betreff", betreff, null),
-                    new Feld("Nachricht", nachricht, "Ihre Signatur fügt Outlook selbst an."),
+                    new Feld("Nachricht", nachricht, MailProgramm.istWindows() ? "Ihre Signatur fügt Outlook selbst an." : null),
                     new Feld(anhaenge.getChildren().size() > 1 ? "Anhänge" : "Anhang", anhaenge, null));
             VBox rechts = new VBox(10,
                     new VBox(1, UiKit.einzeilig("2. E-Mail", "h2"), UiKit.text("An das Personaldezernat. Sachbearbeitung: " + String.join(", ", UiKit.liste(meldung.getSachbearbeiter())) + ".", "help")),
@@ -1098,190 +1204,190 @@ final class MeldungSeiten {
             GridPane.setValignment(rechts, VPos.TOP);
             inhalt.getChildren().add(g);
 
-            // ---- Fußzeile ----
-            CheckBox geprueft = new CheckBox("Formular und E-Mail sind geprüft");
-            geprueft.getStyleClass().add("opt");
-            Button outlook = UiKit.knopfMitIcon("ext", "In Outlook öffnen", "btn-primary");
-            outlook.setDisable(true);
-            outlook.setOnAction(e -> app.nochNichtFertig("Das Öffnen des Outlook-Entwurfs mit PDF-Anhang"));
-            geprueft.selectedProperty().addListener((o, a, n) -> outlook.setDisable(!n));
+            // ---- Fußzeile: erst E-Mail öffnen, danach "Vorgang abschließen" ----
+            String mailText = MailProgramm.istWindows() ? "In Outlook öffnen" : "Im Mailprogramm öffnen";
+            Button mail = UiKit.knopfMitIcon("ext", mailText, "btn-primary");
+            mail.setDisable(true);
+            Button abschliessen = UiKit.knopfMitIcon("check", "Vorgang abschließen", "btn-primary");
+            Label notiz = UiKit.einzeilig("Gespeichert wird erst mit „Vorgang abschließen“. Bis dahin bleibt der Status unverändert.", "fnote");
             Button start = UiKit.knopf("Zur Startseite", "btn-ghost");
-            start.setOnAction(e -> app.zeige("start"));
-            fuss.getChildren().addAll(geprueft, UiKit.spacer(), start, outlook);
+            start.setOnAction(e -> verlassen());
+            fuss.getChildren().addAll(notiz, UiKit.spacer(), start, mail);
+
+            // Nach dem Öffnen der E-Mail: "Vorgang abschließen" wird zum Hauptknopf, die E-Mail lässt sich erneut öffnen
+            Runnable nachMail = () -> {
+                mailGeoeffnet = true;
+                mail.setText("Erneut öffnen");
+                mail.getStyleClass().remove("btn-primary");
+                notiz.setText("Ist die E-Mail gesendet? Dann den Vorgang abschließen.");
+                if (!fuss.getChildren().contains(abschliessen)) {
+                    fuss.getChildren().add(abschliessen);
+                    Anim.pop(abschliessen);
+                }
+                abschliessen.requestFocus();
+            };
+
+            abschliessen.setOnAction(e -> {
+                abschliessen.setDisable(true);
+                try {
+                    // Erst jetzt ändert sich der Status: Krankheitsdaten und Meldung werden gespeichert
+                    app.mitarbeiterRepo.update(m);
+                    app.meldungRepo.saveOrUpdate(meldung);
+                    app.toast(meldung instanceof Gesundmeldung
+                            ? "Gesundmeldung für " + m.getVorname() + " " + m.getNachname() + " abgeschlossen"
+                            : "Krankmeldung für " + m.getVorname() + " " + m.getNachname() + " abgeschlossen");
+                    entwurfMeldung = null;
+                    entwurfMa = null;
+                    app.zeige("start");
+                } catch (Exception ex) {
+                    abschliessen.setDisable(false);
+                    app.fehler(ex);
+                }
+            });
+
+            speichern.setOnAction(e -> pdfExportieren(dateiname, ablage, speichern, status));
+
+            mail.setOnAction(e -> {
+                mail.setDisable(true);
+                String vorher = mail.getText();
+                mail.setText("Wird geöffnet …");
+                List<String> anAdressen = new ArrayList<>();
+                for (PD_Mitarbeiter p : empf) if (p.getEmail() != null && !p.getEmail().isBlank()) anAdressen.add(p.getEmail());
+                List<String> kopie = UiKit.liste(m.getWeitereArbeitgeberEmails());
+                String betreffText = betreff.getText();
+                String text = nachricht.getText();
+                app.imHintergrund(() -> {
+                    Path p = pdfAblegen(f, meldung, ablage, dateiname);
+                    List<Path> dateien = new ArrayList<>(List.of(p));
+                    if (attest != null && Files.isRegularFile(attest)) dateien.add(attest);
+                    return MailProgramm.oeffne(new MailEntwurf(anAdressen, kopie, betreffText, text, dateien));
+                }, erg -> {
+                    mail.setText(vorher);
+                    mail.setDisable(false);
+                    pdfUnter.setText("angehängt");
+                    nachMail.run();
+                    app.toast(erg.hinweis(), erg.weg() == MailProgramm.Weg.MAILTO ? "warn" : "ok");
+                }, ex -> {
+                    mail.setText(vorher);
+                    mail.setDisable(false);
+                    KrankmeldungApp.protokolliere(ex);
+                    String grund = ex instanceof java.nio.file.FileSystemException ? speicherGrund(ex, ablage) : KrankmeldungApp.kurz(ex);
+                    app.dialog("warn", "warn", "E-Mail ließ sich nicht öffnen", UiKit.text(grund
+                                    + "\n\nSie können das PDF über „PDF speichern …“ sichern und von Hand versenden. Danach den Vorgang abschließen.", "modal-text"),
+                            List.of(new KrankmeldungApp.Aktion("PDF speichern …", "", () -> pdfExportieren(dateiname, ablage, speichern, status)),
+                                    new KrankmeldungApp.Aktion("Schließen", "btn-primary", null)));
+                    nachMail.run();
+                });
+            });
+
+            // ---- Formular im Hintergrund ausfüllen und als Bild zeigen ----
+            PD_Mitarbeiter zHd = empf.isEmpty() ? null : empf.get(0);
+            app.imHintergrund(() -> {
+                byte[] daten = app.pdf.ausfuellen(f, m, meldung, einst, zHd, ich, LocalDate.now());
+                return Map.entry(daten, alsFxBild(PdfFormularService.seiteAlsBild(daten, 0, 2f)));
+            }, ergebnis -> {
+                if (lauf != pdfLauf) return; // inzwischen eine andere Seite geöffnet
+                pdfDaten = ergebnis.getKey();
+                ImageView bild = new ImageView(ergebnis.getValue());
+                bild.setPreserveRatio(true);
+                bild.setSmooth(true);
+                bild.getStyleClass().add("pdf-blatt");
+                bild.fitWidthProperty().bind(Bindings.max(1, wrap.widthProperty().subtract(36)));
+                blatt.getChildren().setAll(bild);
+                Anim.deckkraftEin(bild, Anim.D200);
+                speichern.setDisable(false);
+                mail.setDisable(false);
+            }, ex -> {
+                if (lauf != pdfLauf) return;
+                KrankmeldungApp.protokolliere(ex);
+                blatt.getChildren().setAll(UiKit.hinweis("err", "Das Formular ließ sich nicht ausfüllen.", KrankmeldungApp.kurz(ex)));
+            });
         }
 
         /**
-         * Legt das Blatt in einen grauen Rahmen. Das Blatt hat immer dieselbe Breite (wie ein Ausdruck)
-         * und wird verkleinert, wenn die Spalte schmaler ist – so verrutscht nichts im Formular.
+         * Legt das PDF in der Ablage des Programms ab (für den E-Mail-Anhang) und merkt es für die Löschfrist vor.
+         * Läuft im Hintergrund. Die Ablage ist in der Oberfläche nicht sichtbar.
          */
-        private VBox papierVorschau(Node blatt) {
-            final double breite = 760;
-            Region r = (Region) blatt;
-            r.setMinWidth(breite);
-            r.setPrefWidth(breite);
-            r.setMaxWidth(breite);
-            Group skaliert = new Group(blatt);
-            StackPane mitte = new StackPane(skaliert);
-            VBox wrap = new VBox(mitte);
-            wrap.getStyleClass().add("paperwrap");
-            wrap.setMinWidth(0);
-            wrap.widthProperty().addListener((o, alt, neu) -> {
-                double platz = neu.doubleValue() - 36; // Innenabstand des grauen Rahmens
-                double f = Math.min(1, Math.max(0.4, platz / breite));
-                blatt.setScaleX(f);
-                blatt.setScaleY(f);
+        private Path pdfAblegen(Formular f, Meldung meldung, Path ablage, String dateiname) throws Exception {
+            byte[] daten = pdfDaten;
+            if (daten == null) throw new IllegalStateException("Das Formular ist noch nicht fertig ausgefüllt.");
+            Path p = app.pdf.speichern(daten, ablage, dateiname);
+            // Wird mit "Vorgang abschließen" zusammen mit der Meldung gespeichert
+            PdfFormularService.pfadMerken(meldung, f, p.toAbsolutePath());
+            app.loeschen.dateiMerken(meldung.getMitarbeiter().getId(), p);
+            return p;
+        }
+
+        /**
+         * "PDF speichern …": Die Bearbeiterin wählt selbst Ordner und Dateinamen (die Ablage des Programms ist als
+         * Ziel nicht erlaubt). Die Kopie wird vorgemerkt und mit der Meldung zusammen gelöscht.
+         */
+        private void pdfExportieren(String dateiname, Path ablage, Button knopf, Label status) {
+            if (pdfDaten == null) {
+                app.toast("Das Formular wird noch ausgefüllt.", "warn");
+                return;
+            }
+            FileChooser fc = new FileChooser();
+            fc.setTitle("PDF speichern");
+            fc.setInitialFileName(dateiname);
+            fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("PDF-Dokument", "*.pdf"));
+            File start = letzterExportOrdner != null ? letzterExportOrdner : standardExportOrdner();
+            if (start != null && start.isDirectory()) fc.setInitialDirectory(start);
+            File ziel = fc.showSaveDialog(knopf.getScene().getWindow());
+            if (ziel == null) return;
+            Path zielPfad = ziel.toPath().toAbsolutePath().normalize();
+            if (!zielPfad.getFileName().toString().toLowerCase().endsWith(".pdf")) zielPfad = zielPfad.resolveSibling(zielPfad.getFileName() + ".pdf");
+            Path intern = ablage.toAbsolutePath().normalize();
+            Path daten = Path.of("data").toAbsolutePath().normalize();
+            if (zielPfad.startsWith(intern) || zielPfad.startsWith(daten)) {
+                app.dialog("warn", "warn", "Bitte einen anderen Ordner wählen", UiKit.text(
+                        "Dieser Ordner gehört dem Programm und wird von ihm verwaltet (Löschfristen). Bitte einen eigenen Ordner wählen, z. B. „Dokumente“.", "modal-text"),
+                        List.of(new KrankmeldungApp.Aktion("Anderen Ordner wählen", "btn-primary", () -> pdfExportieren(dateiname, ablage, knopf, status)),
+                                new KrankmeldungApp.Aktion("Abbrechen", "", null)));
+                return;
+            }
+            Path endgueltig = zielPfad;
+            byte[] inhaltPdf = pdfDaten;
+            int mitarbeiterId = ma.getId();
+            knopf.setDisable(true);
+            app.imHintergrund(() -> {
+                Files.write(endgueltig, inhaltPdf);
+                // Auch die Kopie gehört zur Meldung: Beim Löschen der Meldung (oder nach der Löschfrist) wird sie mitgelöscht
+                app.loeschen.dateiMerken(mitarbeiterId, endgueltig);
+                return endgueltig;
+            }, p -> {
+                knopf.setDisable(false);
+                letzterExportOrdner = p.getParent().toFile();
+                status.setText("Gespeichert als " + p.getFileName() + " in " + p.getParent());
+                app.toast("PDF gespeichert: " + p.getFileName());
+            }, ex -> {
+                knopf.setDisable(false);
+                KrankmeldungApp.protokolliere(ex);
+                app.dialog("warn", "warn", "PDF konnte nicht gespeichert werden", UiKit.text(speicherGrund(ex, endgueltig.getParent()), "modal-text"),
+                        List.of(new KrankmeldungApp.Aktion("Verstanden", "btn-primary", null)));
             });
-            return wrap;
         }
 
-        /** Vorschau des Formulars als Blatt: Aufbau wie das PDF, blaue Werte kommen aus der Datenbank. */
-        private Node papier(Mitarbeiter m, Meldung meldung, Einstellungen einst, PD_Mitarbeiter empf, Sachbearbeiter ich) {
-            boolean km = "km".equals(formular), gm = "gm".equals(formular);
-            VBox p = new VBox(10);
-            p.getStyleClass().add("paper-inhalt");
-
-            // Kopf: meldende Stelle und Telefon
-            p.getChildren().add(new HBox(22,
-                    unterschrieben(wert(einst.getMeldendeStelle(), 130), "(meldende Stelle/Stempel)"),
-                    unterschrieben(wert(ich == null ? null : ich.getTelefonnummer(), 120), "(Tel. Nr.) (unbedingt angeben)")));
-
-            Label hd = wert(empf == null ? null : (empf.getAnrede() == null ? "" : empf.getAnrede() + " ") + empf.getVorname() + " " + empf.getNachname(), 0);
-            hd.getStyleClass().add("fv-frei");
-            HBox zuHaenden = new HBox(5, pText("z. Hd.", "paper-fett"), hd);
-            zuHaenden.setAlignment(Pos.BASELINE_LEFT);
-            VBox adresse = new VBox(1, pText("An das", "paper-fett"), pText("Dezernat VII - Personal- und Rechtsangelegenheiten", "paper-fett"),
-                    zuHaenden, pText("TU Darmstadt", "paper-fett"));
-            adresse.setPadding(new Insets(8, 0, 4, 0));
-            p.getChildren().add(adresse);
-
-            Label titel = pText(km ? "Krankmeldung mit ärztlichem Nachweis/Arbeitsunfähigkeitsbescheinigung (AU-B)" : gm ? "Gesundmeldung" : "Krank- und Gesundmeldung", "paper-titel");
-            titel.setMaxWidth(Double.MAX_VALUE);
-            titel.setAlignment(Pos.CENTER);
-            titel.setStyle("-fx-text-alignment: center;");
-            p.getChildren().add(titel);
-            if (!km && !gm) {
-                Label sub = pText("(Bei Arbeitsunfähigkeit bis zu 3 Kalendertagen ohne ärztlichen Nachweis/Arbeitsunfähigkeitsbescheinigung (AU-B))", "paper-klein");
-                sub.setMaxWidth(Double.MAX_VALUE);
-                sub.setAlignment(Pos.CENTER);
-                sub.setStyle("-fx-text-alignment: center;");
-                p.getChildren().add(sub);
+        /** Verständlicher Grund, warum eine Datei nicht geschrieben werden konnte. */
+        private String speicherGrund(Throwable ex, Path ordner) {
+            if (ex instanceof java.nio.file.AccessDeniedException) {
+                return "Kein Schreibrecht im Ordner " + ordner.toAbsolutePath() + ".";
+            } else if (ex instanceof java.nio.file.NoSuchFileException) {
+                return "Der Ordner " + ordner.toAbsolutePath() + " ist nicht erreichbar (Laufwerk verbunden?).";
+            } else if (ex instanceof java.nio.file.FileSystemException) {
+                return "Die PDF-Datei ist gerade in einem anderen Programm geöffnet. Bitte dort schließen und noch einmal versuchen.";
             }
-
-            p.getChildren().add(pZeile(pText("Nachname, Vorname:"), wert(m.getNachname() + ", " + m.getVorname(), 220)));
-
-            // Kasten: Status links, Kostenstelle und Personalnummer rechts
-            VBox status = new VBox(4, kreuzZeile("Auszubildende/Auszubildender", Boolean.TRUE.equals(m.getAzubi())),
-                    kreuzZeile("Beschäftigte/Beschäftigter", Boolean.TRUE.equals(m.getBeschaeftigter())),
-                    kreuzZeile("Beamtin/Beamter", Boolean.TRUE.equals(m.getBeamter())));
-            status.getStyleClass().add("paper-kasten-links");
-            HBox nummern = new HBox(14, unterschrieben(wert(String.valueOf(m.getKostenstelle()), 90), "Kostenstelle/Organisationseinheit"),
-                    unterschrieben(wert(String.valueOf(m.getPersonalnummer()), 80), "Personalnummer"));
-            nummern.setAlignment(Pos.CENTER);
-            VBox rechts = new VBox(6, nummern, pText("(unbedingt ausfüllen !)", "paper-fett"));
-            rechts.setAlignment(Pos.CENTER);
-            rechts.getStyleClass().add("paper-kasten-rechts");
-            GridPane kasten = UiKit.spalten(new double[]{50, 50}, status, rechts);
-            kasten.setHgap(0);
-            kasten.getStyleClass().add("paper-kasten");
-            p.getChildren().add(kasten);
-
-            String zuletztDatum = m.getZuletztGearbeitet() == null ? null : UiKit.datum(m.getZuletztGearbeitet().toLocalDate());
-            String zuletztUhr = m.getZuletztGearbeitet() == null ? null : m.getZuletztGearbeitet().toLocalTime().toString();
-            String wiederauf = m.getTagWiederaufnahme() == null ? null : UiKit.datum(m.getTagWiederaufnahme().toLocalDate());
-            if (km) {
-                boolean eau = !(meldung instanceof mitAttest a && Boolean.FALSE.equals(a.getAttesttyp()));
-                p.getChildren().addAll(
-                        pZeile(pText("1a.  Arbeits-/dienstunfähig ohne AU-B vom:"), wert(datumOderLeer(m.getArbeitsunfaehigOhneAuVon()), 78), pText("bis"), wert(datumOderLeer(m.getArbeitsunfaehigOhneAuBis()), 78)),
-                        pZeile(pText("1b.  Arbeits-/dienstunfähig mit AU-B ab:"), wert(datumOderLeer(m.getArbeitsunfaehigMitAuVon()), 78), pText("voraussichtlich bis"), wert(datumOderLeer(m.getArbeitsunfaehigMitAuBis()), 78)),
-                        kreuzZeile("2a.  Übermittlung der Arbeitsunfähigkeitsbescheinigung erfolgt über elektronisches Meldeverfahren (bei gesetzlich Versicherten)", eau),
-                        kreuzZeile("2b.  Arbeitsunfähigkeitsbescheinigung ist beigefügt bzw. es erfolgt die Übermittlung an das Personaldezernat direkt durch den/die Beschäftigte/n", !eau),
-                        pZeile(pText("3.  Zuletzt gearbeitet am:"), wert(zuletztDatum, 78), pText("bis"), wert(zuletztUhr, 44), pText("Uhr")));
-            } else {
-                LocalDate von = m.getArbeitsunfaehigOhneAuVon() != null ? m.getArbeitsunfaehigOhneAuVon() : m.getArbeitsunfaehigMitAuVon();
-                LocalDate bis = gm ? m.getArbeitsunfaehigMitAuBis() : m.getArbeitsunfaehigOhneAuBis();
-                p.getChildren().addAll(
-                        pZeile(pText("1.  Arbeits-/dienstunfähig von:"), wert(datumOderLeer(von), 78), pText("bis:"), wert(datumOderLeer(bis), 78)),
-                        pZeile(pText("2.  Tag der Wiederaufnahme der Arbeit/des Dienstes:"), wert(wiederauf, 90)));
-                if (!gm) p.getChildren().add(pZeile(pText("3.  Zuletzt gearbeitet am:"), wert(zuletztDatum, 78), pText("bis"), wert(zuletztUhr, 44), pText("Uhr")));
-            }
-            if (!gm) {
-                p.getChildren().addAll(
-                        frageZeile("4.  Liegt ein Arbeits-*/Dienstunfall* vor?", UiKit.jaNein(m.getArbeitsunfall())),
-                        frageZeile("5.  Wurde die Arbeits-/Dienstunfähigkeit durch einen Dritten verursacht?", UiKit.jaNein(m.getDurchDritteVerursacht())),
-                        frageZeile("6.  Liegt ein Eigenverschulden vor?", UiKit.jaNein(m.getEigenverschulden())));
-            }
-            if (!km) p.getChildren().add(pZeile(pText((gm ? "3." : "7.") + "  Bemerkungen:"), wachsend(wert(m.getBemerkung(), 200))));
-
-            HBox unten = pZeile(pText("Darmstadt, den"), wert(UiKit.datum(LocalDate.now()), 78),
-                    wachsend(unterschrieben(wert(ich == null ? null : "gez. " + ich.getNachname(), 150), "(Unterschrift - elektronisch durch „gez.“ möglich + Versand per Mail)")));
-            unten.setPadding(new Insets(14, 0, 0, 0));
-            unten.setAlignment(Pos.TOP_LEFT);
-            p.getChildren().add(unten);
-
-            Region band = new Region();
-            band.getStyleClass().add("paper-band");
-            Region regel = new Region();
-            regel.getStyleClass().add("paper-regel");
-            Region abstand = new Region();
-            abstand.setMinHeight(3);
-            VBox blatt = new VBox(band, abstand, regel, p);
-            blatt.getStyleClass().add("paper");
-            return blatt;
+            return KrankmeldungApp.kurz(ex);
         }
 
-        /** Text auf dem Blatt. Kurze Wörter brechen nie um, lange Sätze dürfen umbrechen (sonst wird das Blatt zu breit). */
-        private Label pText(String text, String... klassen) {
-            Label l = UiKit.text(text, klassen);
-            if (text.length() <= 24) l.setMinWidth(Region.USE_PREF_SIZE);
-            return l;
-        }
-
-        /** Vom Programm eingetragener Wert (blau, unterstrichen). */
-        private Label wert(String text, double minBreite) {
-            Label l = UiKit.einzeilig(text == null ? "" : text, "fv");
-            if (minBreite > 0) l.setMinWidth(minBreite);
-            return l;
-        }
-
-        private Node wachsend(Node n) {
-            HBox.setHgrow(n, Priority.ALWAYS);
-            if (n instanceof Region r) r.setMaxWidth(Double.MAX_VALUE);
-            return n;
-        }
-
-        private VBox unterschrieben(Label wert, String unterschrift) {
-            wert.setMaxWidth(Double.MAX_VALUE);
-            Label u = UiKit.text(unterschrift, "paper-klein");
-            if (unterschrift.length() <= 34) u.setMinWidth(Region.USE_PREF_SIZE);
-            return new VBox(2, wert, u);
-        }
-
-        private HBox pZeile(Node... teile) {
-            HBox h = new HBox(6, teile);
-            h.setAlignment(Pos.BASELINE_LEFT);
-            return h;
-        }
-
-        private HBox kreuzZeile(String text, boolean an) {
-            Label l = UiKit.text(text);
-            HBox.setHgrow(l, Priority.ALWAYS);
-            l.setMaxWidth(Double.MAX_VALUE);
-            Label k = new Label(an ? "✕" : "");
-            k.getStyleClass().add("kreuz");
-            HBox h = new HBox(10, l, k);
-            h.setAlignment(Pos.TOP_LEFT);
-            return h;
-        }
-
-        private HBox frageZeile(String text, String antwort) {
-            Label l = UiKit.text(text);
-            HBox.setHgrow(l, Priority.ALWAYS);
-            l.setMaxWidth(Double.MAX_VALUE);
-            Label w = wert(antwort, 0);
-            w.getStyleClass().add("fv-frei");
-            HBox h = new HBox(10, l, w);
-            h.setAlignment(Pos.TOP_LEFT);
-            return h;
+        /** Platzhalter in Blattgröße, solange das Formular ausgefüllt wird. */
+        private Node ladeAnzeige(String text) {
+            ProgressIndicator kreis = new ProgressIndicator();
+            kreis.setMaxSize(34, 34);
+            VBox box = new VBox(12, kreis, UiKit.einzeilig(text, "muted"));
+            box.setAlignment(Pos.CENTER);
+            box.getStyleClass().add("pdf-laden");
+            return box;
         }
 
         private Node adresse(String adresse, boolean automatisch) {
@@ -1293,13 +1399,14 @@ final class MeldungSeiten {
             return l;
         }
 
-        private Node dateiChip(String kuerzel, boolean attest, String name, String unter) {
+        private Node dateiChip(String kuerzel, boolean attest, String name, Label unter) {
             Label ic = new Label(kuerzel);
             ic.getStyleClass().add("pdf-icon");
             if (attest) ic.getStyleClass().add("attest");
             Label n = UiKit.einzeilig(name, "fett");
             n.setMinWidth(0);
-            VBox t = new VBox(0, n, UiKit.einzeilig(unter, "prow-sub"));
+            unter.setMinWidth(0);
+            VBox t = new VBox(0, n, unter);
             t.setMinWidth(0);
             HBox.setHgrow(t, Priority.ALWAYS);
             HBox h = new HBox(10, ic, t);
@@ -1313,6 +1420,15 @@ final class MeldungSeiten {
     // Hilfen
     // ==================================================================
 
+    /** Wandelt ein Bild aus PDFBox (AWT) in ein JavaFX-Bild um – ohne das Zusatzmodul javafx-swing. */
+    private static Image alsFxBild(BufferedImage b) {
+        int w = b.getWidth(), h = b.getHeight();
+        int[] pixel = b.getRGB(0, 0, w, h, null, 0, w);
+        WritableImage bild = new WritableImage(w, h);
+        bild.getPixelWriter().setPixels(0, 0, w, h, PixelFormat.getIntArgbInstance(), pixel, 0, w);
+        return bild;
+    }
+
     private static String namen(List<PD_Mitarbeiter> l) {
         List<String> n = new ArrayList<>();
         for (PD_Mitarbeiter p : l) n.add((p.getAnrede() == null ? "" : p.getAnrede() + " ") + p.getVorname() + " " + p.getNachname());
@@ -1322,10 +1438,6 @@ final class MeldungSeiten {
     /** Erster Krankheitstag: ohne AU-B vom, sonst mit AU-B ab. */
     private static LocalDate ersterTag(Mitarbeiter m) {
         return m.getArbeitsunfaehigOhneAuVon() != null ? m.getArbeitsunfaehigOhneAuVon() : m.getArbeitsunfaehigMitAuVon();
-    }
-
-    private static String datumOderLeer(LocalDate d) {
-        return d == null ? "" : UiKit.datum(d);
     }
 
     /** "Niemand meldet sich selbst krank": erkannt am gleichen Vor- und Nachnamen wie die Bearbeiterin. */

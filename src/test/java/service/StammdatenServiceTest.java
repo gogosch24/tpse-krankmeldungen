@@ -1,10 +1,12 @@
 package service;
 
 import database.DatabaseManager;
+import database.EinstellungenRepository;
 import database.MeldungRepository;
 import database.MitarbeiterRepository;
 import database.PdMitarbeiterRepository;
 import database.SachbearbeiterRepository;
+import model.Einstellungen;
 import model.Gesundmeldung;
 import model.Mitarbeiter;
 import model.PD_Mitarbeiter;
@@ -12,7 +14,9 @@ import model.Sachbearbeiter;
 import model.ohneAttest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import service.StammdatenService.Gruppe;
 
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -35,6 +39,8 @@ class StammdatenServiceTest {
     private final MitarbeiterRepository mitarbeiterRepo = new MitarbeiterRepository();
     private final PdMitarbeiterRepository pdRepo = new PdMitarbeiterRepository();
     private final SachbearbeiterRepository sachbearbeiterRepo = new SachbearbeiterRepository();
+    private final EinstellungenRepository einstellungenRepo = new EinstellungenRepository();
+    private Einstellungen gesichert;
 
     private final List<Integer> mitarbeiterIds = new ArrayList<>();
     private final List<Integer> pdIds = new ArrayList<>();
@@ -46,8 +52,15 @@ class StammdatenServiceTest {
         DatabaseManager.initDatabase();
     }
 
+    @BeforeEach
+    void einstellungenSichern() throws SQLException {
+        // Die Tests ändern die Standard-Zuständigkeit – echte Einstellungen danach wiederherstellen
+        gesichert = einstellungenRepo.load();
+    }
+
     @AfterEach
     void cleanup() throws SQLException {
+        einstellungenRepo.save(gesichert);
         // Räumt nach dem Test nur die im Test angelegten Datensätze wieder auf
         for (int id : mitarbeiterIds) mitarbeiterRepo.delete(id);
         for (int id : pdIds) pdRepo.delete(id);
@@ -406,9 +419,50 @@ class StammdatenServiceTest {
         beamter.setBeschaeftigter(false);
         beamter.setBeamter(true);
 
-        assertTrue(service.zustaendigeFuer(beamter).stream().anyMatch(p -> p.getId() == beamte.getId()));
+        service.standardFestlegen(Gruppe.BEAMTE, beamte.getId());
+        // Genau eine Person bekommt die Meldung
+        assertEquals(List.of(beamte.getId()), service.zustaendigeFuer(beamter).stream().map(PD_Mitarbeiter::getId).toList());
         assertFalse(service.zustaendigeFuer(fakeMitarbeiter("Max", "Angestellt", 980072)).stream()
                 .anyMatch(p -> p.getId() == beamte.getId()));
+    }
+
+    @Test
+    void testStandardFestlegen() throws Exception {
+        PD_Mitarbeiter a = fakePd("Anna", "Testzustaendig", true, false);
+        PD_Mitarbeiter b = fakePd("Bert", "Testzustaendig", true, true);
+        pdAnlegen(a);
+        pdAnlegen(b);
+
+        service.standardFestlegen(Gruppe.ANGESTELLTE, b.getId());
+        assertTrue(service.standardFestgelegt(Gruppe.ANGESTELLTE));
+        assertEquals(b.getId(), service.standardFuer(Gruppe.ANGESTELLTE).getId());
+        assertEquals(List.of(b.getId()), service.zustaendigeFuer(fakeMitarbeiter("Max", "Angestellt", 980073))
+                .stream().map(PD_Mitarbeiter::getId).toList());
+
+        service.standardFestlegen(Gruppe.ANGESTELLTE, a.getId());
+        assertEquals(a.getId(), service.standardFuer(Gruppe.ANGESTELLTE).getId());
+
+        // Nur wer für die Gruppe zuständig ist, kann Standard werden
+        ValidierungException ex = assertThrows(ValidierungException.class, () -> service.standardFestlegen(Gruppe.BEAMTE, a.getId()));
+        assertTrue(ex.getFehler().get(0).contains("nicht für Beamte zuständig"));
+    }
+
+    @Test
+    void testStandardVerschwindetMitZustaendigkeit() throws Exception {
+        PD_Mitarbeiter a = fakePd("Anna", "Testwechsel", true, true);
+        pdAnlegen(a);
+        service.standardFestlegen(Gruppe.BEAMTE, a.getId());
+
+        // Zuständigkeit für Beamte entzogen → Festlegung fällt weg
+        a.setZustaendigkeitBeamte(false);
+        service.pdAendern(a);
+        assertNull(einstellungenRepo.load().getStandardPdBeamte());
+        assertFalse(service.standardFestgelegt(Gruppe.BEAMTE));
+
+        // Gelöscht → Festlegung für Angestellte fällt ebenfalls weg
+        service.standardFestlegen(Gruppe.ANGESTELLTE, a.getId());
+        service.pdLoeschen(a.getId());
+        assertNull(einstellungenRepo.load().getStandardPdAngestellte());
     }
 
     // ==================================================================

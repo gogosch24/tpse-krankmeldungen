@@ -16,6 +16,7 @@ import javafx.scene.layout.VBox;
 import model.Mitarbeiter;
 import model.PD_Mitarbeiter;
 import service.StammdatenService;
+import service.StammdatenService.Gruppe;
 import service.ValidierungException;
 
 import java.sql.SQLException;
@@ -574,10 +575,11 @@ final class StammdatenSeiten {
                 if (q.isEmpty() || (p.getVorname() + " " + p.getNachname() + " " + p.getEmail()).toLowerCase().contains(q)) treffer.add(p);
             }
             anzahl.setText(treffer.size() + " von " + alle.size());
+            int[] standard = standardIds();
             tabelle.setze(treffer, p -> new Node[]{
                     person(p.getVorname(), p.getNachname(), p.getNachname() + ", " + p.getVorname()),
                     UiKit.einzeilig(p.getEmail() == null ? "–" : p.getEmail(), "tab-zahl"),
-                    zustaendigMarken(p)
+                    zustaendigMarken(p, standard)
             }, p -> app.zeige("stamm-dez-edit", p.getId()));
         };
         suche.textProperty().addListener((o, a, n) -> fuellen.run());
@@ -587,16 +589,41 @@ final class StammdatenSeiten {
         suchBox.setPrefWidth(300);
         HBox leiste = new HBox(suchBox);
 
+        Node karte = alle.isEmpty() ? new VBox() : new ZustaendigKarte(app, fuellen).knoten();
         return UiKit.seite(1040,
                 kopf("Dezernat – Übersicht", "Zum Bearbeiten eine Zeile anklicken.", anzahl),
-                leiste, tabelle);
+                leiste, tabelle, karte);
     }
 
-    private static Node zustaendigMarken(PD_Mitarbeiter p) {
+    /** IDs der Personen, die zurzeit die Meldungen bekommen: [Angestellte, Beamte], -1 = niemand. */
+    private int[] standardIds() {
+        try {
+            PD_Mitarbeiter a = app.service.standardFuer(Gruppe.ANGESTELLTE);
+            PD_Mitarbeiter b = app.service.standardFuer(Gruppe.BEAMTE);
+            return new int[]{a == null ? -1 : a.getId(), b == null ? -1 : b.getId()};
+        } catch (Exception e) {
+            KrankmeldungApp.protokolliere(e);
+            return new int[]{-1, -1};
+        }
+    }
+
+    /** Marken der Zuständigkeit; wer die Meldungen der Gruppe zurzeit bekommt, hat einen Haken. */
+    private static Label marke(String text, String art, boolean standard) {
+        Label l = UiKit.badge(text, art);
+        if (standard) {
+            l.setGraphic(UiKit.icon("check", 13));
+            l.setGraphicTextGap(5);
+            l.getStyleClass().add("badge-standard");
+            l.setTooltip(new javafx.scene.control.Tooltip("Bekommt zurzeit alle Meldungen für " + text));
+        }
+        return l;
+    }
+
+    private static Node zustaendigMarken(PD_Mitarbeiter p, int[] standard) {
         HBox h = new HBox(6);
         h.setAlignment(Pos.CENTER_LEFT);
-        if (Boolean.TRUE.equals(p.getZustaendigkeitAngestellter())) h.getChildren().add(UiKit.badge("Angestellte", "green"));
-        if (Boolean.TRUE.equals(p.getZustaendigkeitBeamte())) h.getChildren().add(UiKit.badge("Beamte", "blue"));
+        if (Boolean.TRUE.equals(p.getZustaendigkeitAngestellter())) h.getChildren().add(marke("Angestellte", "green", p.getId() == standard[0]));
+        if (Boolean.TRUE.equals(p.getZustaendigkeitBeamte())) h.getChildren().add(marke("Beamte", "blue", p.getId() == standard[1]));
         if (h.getChildren().isEmpty()) h.getChildren().add(UiKit.einzeilig("–", "muted"));
         return h;
     }
